@@ -2,8 +2,6 @@
 .gradle
 /local.properties
 .idea
-.vscode
-.claude
 .DS_Store
 */build
 */release
