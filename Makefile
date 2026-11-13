@@ -1,1 +1,1 @@
-/home/ojitos369/Documents/Obsidian/OjosApps/Projects/lumaloop/Makefile
+../../../Obsidian/Projects/OjosApps/lumaloop/Makefile

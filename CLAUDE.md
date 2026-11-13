@@ -1,1 +1,1 @@
-/home/ojitos369/Documents/Obsidian/OjosApps/Projects/lumaloop/AGENTS.md
+../../../Obsidian/Agents/AGENTS.md

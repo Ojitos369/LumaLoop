@@ -1,1 +1,1 @@
-/home/ojitos369/Documents/Obsidian/OjosApps/Projects/lumaloop/SPEC.md
+../../../Obsidian/Projects/OjosApps/lumaloop/SPEC.md
