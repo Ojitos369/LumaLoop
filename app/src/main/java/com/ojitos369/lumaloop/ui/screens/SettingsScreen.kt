@@ -1,6 +1,9 @@
 package com.ojitos369.lumaloop.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +25,6 @@ import com.ojitos369.lumaloop.ui.components.PlaybackOrderBottomSheet
 import com.ojitos369.lumaloop.ui.components.ThumbnailRatioBottomSheet
 import com.ojitos369.lumaloop.ui.components.TagFilterModeBottomSheet
 import com.ojitos369.lumaloop.ui.components.HiddenTagsBottomSheet
-import com.ojitos369.lumaloop.ui.theme.neumorphic
 import com.ojitos369.lumaloop.ui.utils.WatchRepo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,7 +44,8 @@ private fun SettingsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .neumorphic(cornerRadius = 24.dp, elevation = 5.dp, blur = 10.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(vertical = 4.dp),
         content = content
     )
@@ -99,6 +102,8 @@ fun SettingsScreen(
     Column(
             modifier =
                     Modifier.fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .statusBarsPadding()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
@@ -420,7 +425,8 @@ fun SettingsScreen(
         Column(
                 modifier = Modifier
                         .fillMaxWidth()
-                        .neumorphic(cornerRadius = 24.dp, elevation = 5.dp, blur = 10.dp)
+                        .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(20.dp)
         ) {
             Text(
@@ -440,7 +446,8 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.navigationBarsPadding())
     }
 
     if (showWatchIntervalSheet) {

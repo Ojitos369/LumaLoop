@@ -3,7 +3,11 @@ package com.ojitos369.lumaloop.ui.screens
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.*
@@ -15,15 +19,18 @@ import androidx.compose.ui.text.style.TextAlign
 
 import androidx.compose.ui.unit.dp
 import com.ojitos369.lumaloop.SlideshowWallpaperService
-import com.ojitos369.lumaloop.ui.theme.neumorphic
-import com.ojitos369.lumaloop.ui.theme.neumorphicInset
 
 @Composable
 fun PreviewScreen() {
     val context = LocalContext.current
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -31,14 +38,16 @@ fun PreviewScreen() {
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier
                 .padding(32.dp)
-                .neumorphic(cornerRadius = 28.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(horizontal = 28.dp, vertical = 36.dp)
         ) {
             // Concave icon well
             Box(
                 modifier = Modifier
                     .size(88.dp)
-                    .neumorphicInset(cornerRadius = 44.dp),
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -60,6 +69,7 @@ fun PreviewScreen() {
             )
             Spacer(modifier = Modifier.height(4.dp))
             Button(
+                shape = RoundedCornerShape(12.dp),
                 onClick = {
                     try {
                         // Launch wallpaper chooser for our service

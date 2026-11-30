@@ -2,40 +2,48 @@ package com.ojitos369.lumaloop.ui
 
 import android.net.Uri
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.ojitos369.lumaloop.ui.theme.BotleryMetrics
 import com.ojitos369.lumaloop.ui.navigation.NavigationDestination
-import com.ojitos369.lumaloop.ui.theme.neumorphic
 import com.ojitos369.lumaloop.ui.screens.GalleryScreen
 import com.ojitos369.lumaloop.ui.screens.PreviewScreen
 import com.ojitos369.lumaloop.ui.screens.SettingsScreen
 import com.ojitos369.lumaloop.ui.screens.TagCatalogScreen
 import com.ojitos369.lumaloop.ui.utils.MediaStoreHelper
 import com.ojitos369.lumaloop.ui.utils.WatchRepo
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
-    val navController = rememberNavController()
-    // Recomputed on every recomposition so toggling the setting updates the bar
     val items = listOfNotNull(
         NavigationDestination.Gallery,
         NavigationDestination.Tags,
@@ -43,75 +51,68 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
         NavigationDestination.Watch.takeIf { WatchRepo.isEnabled(activity) },
         NavigationDestination.Settings
     )
-    
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            // Floating neumorphic pill bar
-            NavigationBar(
-                containerColor = Color.Transparent,
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
-                    .neumorphic(cornerRadius = 28.dp)
-            ) {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
+    val pagerState = rememberPagerState(initialPage = 0) { items.size }
+    var pagerLocked by remember { mutableStateOf(false) }
+    var showPageIndicator by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-                items.forEach { destination ->
-                    NavigationBarItem(
-                        icon = { Icon(destination.icon, contentDescription = destination.title) },
-                        label = { Text(destination.title) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        selected = currentDestination?.hierarchy?.any { it.route == destination.route } == true,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                // Pop up to the start destination of the graph to
-                                // avoid building up a large stack of destinations
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                // Avoid multiple copies of the same destination
-                                launchSingleTop = true
-                                // Restore state when reselecting a previously selected item
-                                restoreState = true
-                            }
-                        }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = NavigationDestination.Gallery.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(NavigationDestination.Gallery.route) {
-                GalleryScreen(sharedUris = sharedUris, activity = activity)
-            }
-            composable(NavigationDestination.Tags.route) {
-                TagCatalogScreen()
-            }
-            composable(NavigationDestination.Preview.route) {
-                PreviewScreen()
-            }
-            composable(NavigationDestination.Watch.route) {
-                GalleryScreen(
+    LaunchedEffect(pagerState.currentPage) {
+        showPageIndicator = true
+        delay(1_200)
+        showPageIndicator = false
+    }
+    BackHandler(enabled = pagerState.currentPage != 0 && !pagerLocked) {
+        scope.launch { pagerState.animateScrollToPage(0) }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        HorizontalPager(
+            state = pagerState,
+            beyondBoundsPageCount = 1,
+            pageSpacing = BotleryMetrics.PageSpacing,
+            userScrollEnabled = !pagerLocked,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            when (items[page]) {
+                NavigationDestination.Gallery -> GalleryScreen(
+                    sharedUris = sharedUris,
+                    activity = activity,
+                    onGestureLockChanged = { pagerLocked = it }
+                )
+                NavigationDestination.Tags -> TagCatalogScreen()
+                NavigationDestination.Preview -> PreviewScreen()
+                NavigationDestination.Watch -> GalleryScreen(
                     activity = activity,
                     albumName = MediaStoreHelper.WATCH_ALBUM_NAME,
-                    isWatch = true
+                    isWatch = true,
+                    onGestureLockChanged = { pagerLocked = it }
                 )
+                NavigationDestination.Settings -> SettingsScreen()
             }
-            composable(NavigationDestination.Settings.route) {
-                SettingsScreen()
+        }
+
+        AnimatedVisibility(
+            visible = showPageIndicator,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.indices.forEach { index ->
+                    Box(
+                        Modifier
+                            .size(if (index == pagerState.currentPage) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (index == pagerState.currentPage) 0.72f else 0.28f
+                                )
+                            )
+                    )
+                }
             }
         }
     }

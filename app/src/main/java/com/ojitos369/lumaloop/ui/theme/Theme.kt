@@ -4,11 +4,12 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 
 
 
@@ -39,6 +40,22 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = md_theme_dark_outlineVariant
 )
 
+private val LightColorScheme = lightColorScheme(
+    primary = BotleryPalette.Accent,
+    background = BotleryPalette.LightBackground,
+    surface = BotleryPalette.LightBackground,
+    surfaceVariant = BotleryPalette.LightSurface,
+    onBackground = BotleryPalette.LightText,
+    onSurface = BotleryPalette.LightText,
+    onSurfaceVariant = BotleryPalette.LightSecondaryText,
+)
+
+private val BotleryShapes = Shapes(
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(20.dp),
+)
+
 @Composable
 fun SlideshowWallpaperTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -47,17 +64,13 @@ fun SlideshowWallpaperTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        else -> DarkColorScheme
-    }
+    @Suppress("UNUSED_VARIABLE") val dynamicColorsDisabled = dynamicColor
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = BotleryShapes,
         content = content
     )
 }

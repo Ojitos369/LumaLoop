@@ -1,6 +1,9 @@
 package com.ojitos369.lumaloop.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +27,6 @@ import android.provider.DocumentsContract
 import androidx.compose.ui.graphics.Color
 import com.ojitos369.lumaloop.preferences.SharedPreferencesManager
 import com.ojitos369.lumaloop.ui.components.LoadingOverlay
-import com.ojitos369.lumaloop.ui.theme.neumorphic
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,84 +72,24 @@ fun TagCatalogScreen(
     var showAutotagConfirm by remember { mutableStateOf(false) }
     var specificAutotagTag by remember { mutableStateOf<String?>(null) }
     
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = { Text("Tag Catalog") },
-                actions = {
-                    IconButton(onClick = { showAutotagConfirm = true }) {
-                        Icon(Icons.Default.AutoFixHigh, contentDescription = "Autotag Now")
-                    }
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.Default.Sort, contentDescription = "Sort")
-                    }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Name (A-Z)") },
-                            onClick = { viewModel.setSortOption(TagSortOption.NAME_ASC); showSortMenu = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Name (Z-A)") },
-                            onClick = { viewModel.setSortOption(TagSortOption.NAME_DESC); showSortMenu = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Most Elements") },
-                            onClick = { viewModel.setSortOption(TagSortOption.COUNT_DESC); showSortMenu = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Least Elements") },
-                            onClick = { viewModel.setSortOption(TagSortOption.COUNT_ASC); showSortMenu = false }
-                        )
-                    }
-                    
-                    IconButton(onClick = { showOptionsMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Options")
-                    }
-                    DropdownMenu(
-                        expanded = showOptionsMenu,
-                        onDismissRequest = { showOptionsMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Export Tags") },
-                            onClick = {
-                                showOptionsMenu = false
-                                exportLauncher.launch("tags_backup.json")
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import Tags") },
-                            onClick = {
-                                showOptionsMenu = false
-                                importLauncher.launch(arrayOf("application/json"))
-                            }
-                        )
-                    }
-                }
+    var filterQuery by remember { mutableStateOf("") }
+    var barExpanded by remember { mutableStateOf(false) }
+    val visibleTags = remember(uiState.tags, filterQuery) {
+        if (filterQuery.isBlank()) uiState.tags
+        else uiState.tags.filter { it.name.contains(filterQuery.trim(), ignoreCase = true) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Text(
+                text = "Tag Catalog",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                modifier = Modifier.neumorphic(
-                    cornerRadius = 16.dp, elevation = 5.dp, blur = 10.dp,
-                    backgroundColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Tag")
-            }
-        }
-    ) { paddingValues ->
-        Box(modifier = Modifier.padding(paddingValues).fillMaxSize()) {
             if (uiState.tags.isEmpty() && !uiState.isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("No tags in catalog. Add some or use images/videos.")
@@ -155,10 +97,10 @@ fun TagCatalogScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(uiState.tags) { tagInfo ->
+                    items(visibleTags) { tagInfo ->
                         TagItem(
                             tagInfo = tagInfo,
                             onRename = { showRenameDialog = tagInfo },
@@ -167,7 +109,63 @@ fun TagCatalogScreen(
                     }
                 }
             }
-            
+        }
+
+        // Floating collapsible bar (botlery style)
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .fillMaxWidth()
+                .height(56.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (barExpanded) {
+                    IconButton(onClick = { barExpanded = false; filterQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                    TextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        placeholder = { Text("Filter tags") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        )
+                    )
+                } else {
+                    IconButton(onClick = { barExpanded = true }) {
+                        Icon(Icons.Default.Search, contentDescription = "Filter tags")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Tag", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { showAutotagConfirm = true }) {
+                        Icon(Icons.Default.AutoFixHigh, contentDescription = "Autotag Now")
+                    }
+                    IconButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.Default.Sort, contentDescription = "Sort")
+                    }
+                    IconButton(onClick = { showOptionsMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Options")
+                    }
+                }
+            }
+        }
+
+        run {
             LoadingOverlay(
                 isVisible = uiState.isAutoTagging,
                 title = "Autotagging...",
@@ -176,6 +174,52 @@ fun TagCatalogScreen(
                 totalFiles = uiState.totalCount,
                 progress = if (uiState.totalCount > 0) uiState.processedCount.toFloat() / uiState.totalCount else 0f
             )
+        }
+    }
+
+    if (showSortMenu) {
+        ModalBottomSheet(onDismissRequest = { showSortMenu = false }, containerColor = MaterialTheme.colorScheme.background) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Text("Sort", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                listOf(
+                    "Name (A-Z)" to TagSortOption.NAME_ASC,
+                    "Name (Z-A)" to TagSortOption.NAME_DESC,
+                    "Most Elements" to TagSortOption.COUNT_DESC,
+                    "Least Elements" to TagSortOption.COUNT_ASC
+                ).forEach { (label, option) ->
+                    Text(
+                        text = label,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { viewModel.setSortOption(option); showSortMenu = false }
+                            .padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showOptionsMenu) {
+        ModalBottomSheet(onDismissRequest = { showOptionsMenu = false }, containerColor = MaterialTheme.colorScheme.background) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Text(
+                    text = "Export Tags",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showOptionsMenu = false; exportLauncher.launch("tags_backup.json") }
+                        .padding(16.dp)
+                )
+                Text(
+                    text = "Import Tags",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showOptionsMenu = false; importLauncher.launch(arrayOf("application/json")) }
+                        .padding(16.dp)
+                )
+            }
         }
     }
     
@@ -325,6 +369,7 @@ fun TagItem(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .neumorphic(cornerRadius = 20.dp, elevation = 4.dp, blur = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
     )
 }

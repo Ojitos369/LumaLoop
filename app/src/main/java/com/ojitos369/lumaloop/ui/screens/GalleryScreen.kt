@@ -10,66 +10,56 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.*
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yalantis.ucrop.UCrop
 import com.ojitos369.lumaloop.preferences.SharedPreferencesManager
+import com.ojitos369.lumaloop.ui.components.BotleryActionItem
+import com.ojitos369.lumaloop.ui.components.BotleryBottomZone
+import com.ojitos369.lumaloop.ui.components.BotleryCollapsibleBar
+import com.ojitos369.lumaloop.ui.components.BotleryColumnLevels
+import com.ojitos369.lumaloop.ui.components.BotleryMediaGrid
+import com.ojitos369.lumaloop.ui.components.BotleryMediaViewer
+import com.ojitos369.lumaloop.ui.components.BotlerySelectionActionBar
+import com.ojitos369.lumaloop.ui.components.BotlerySelectionTopBar
 import com.ojitos369.lumaloop.ui.components.CropHelper
-import com.ojitos369.lumaloop.ui.components.FullscreenImageDialog
 import com.ojitos369.lumaloop.ui.components.HiddenTagsBottomSheet
 import com.ojitos369.lumaloop.ui.components.LoadingOverlay
-import com.ojitos369.lumaloop.ui.components.MediaCard
 import com.ojitos369.lumaloop.ui.components.TagFilterBottomSheet
 import com.ojitos369.lumaloop.ui.components.TagFilterModeBottomSheet
-import com.ojitos369.lumaloop.ui.components.VideoPlayerDialog
+import com.ojitos369.lumaloop.ui.components.ThumbnailRatioBottomSheet
 import com.ojitos369.lumaloop.ui.components.WatchVideoEditorDialog
-import com.ojitos369.lumaloop.ui.theme.neumorphic
+import com.ojitos369.lumaloop.ui.components.registerGridScrollToTop
 import com.ojitos369.lumaloop.ui.utils.WatchRepo
 import android.widget.Toast
 import java.io.File
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,6 +72,7 @@ fun GalleryScreen(
         activity: ComponentActivity,
         albumName: String = "LumaLoop",
         isWatch: Boolean = false,
+        onGestureLockChanged: (Boolean) -> Unit = {},
         viewModel: GalleryViewModel =
                 viewModel(
                         key = if (isWatch) "watch_gallery" else "phone_gallery",
@@ -102,21 +93,29 @@ fun GalleryScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    // Media viewer state
-    var fullscreenImageUri by remember { mutableStateOf<Uri?>(null) }
-    var videoPlayerUri by remember { mutableStateOf<Uri?>(null) }
+    // Viewer (overlay a pantalla completa) y registro de límites de celdas para su animación de origen
+    var viewerUri by remember { mutableStateOf<Uri?>(null) }
+    val itemBoundsRegistry = remember { mutableStateMapOf<Uri, Rect>() }
+    val gridState = rememberLazyGridState()
+    registerGridScrollToTop(gridState)
 
     // Crop state
     var uriToCrop by rememberSaveable { mutableStateOf<Uri?>(null) }
 
-    // Sorting menu state
-    var showSortMenu by remember { mutableStateOf(false) }
-
-    // Tag management state
+    // Diálogos / hojas
     var showTagDialog by remember { mutableStateOf(false) }
-    
-    // Tag filter bottom sheet state
+    var tagFromViewer by remember { mutableStateOf(false) }
     var showTagFilterSheet by remember { mutableStateOf(false) }
+    var showTagFilterModeSheet by remember { mutableStateOf(false) }
+    var showHiddenTagsSheet by remember { mutableStateOf(false) }
+    var showRatioSheet by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deleteFromViewer by remember { mutableStateOf(false) }
+
+    // Búsqueda en tiempo real (nombre o tag)
+    var query by rememberSaveable { mutableStateOf("") }
+    var barExpanded by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
 
     // Watch mode state (Sync + video editor)
     val watchSyncScope = rememberCoroutineScope()
@@ -144,32 +143,17 @@ fun GalleryScreen(
         activity.getSharedPreferences("${activity.packageName}_preferences", Activity.MODE_PRIVATE)
     }
 
-    // Zoom Progression Logic
-    // Sequence: 1Col(9:16) -> 1Col(3:4) -> 1Col(1:1) -> 2Col(9:16) ...
-    val ratioList = remember { listOf("9:16", "3:4", "1:1") }
-    
-    // Calculate initial step
-    var currentStep by remember { 
-        val savedCol = prefs.getInt("gallery_columns", 3).coerceIn(1, 6)
-        val savedRatio = prefs.getString("thumbnail_ratio", "3:4") ?: "3:4"
-        val ratioIndex = ratioList.indexOf(savedRatio).takeIf { it != -1 } ?: 1
-        mutableStateOf((savedCol - 1) * 3 + ratioIndex)
+    // Columnas y relación de aspecto persistidas (gallery_columns / thumbnail_ratio)
+    var columns by remember {
+        val saved = prefs.getInt("gallery_columns", 3)
+        mutableStateOf(BotleryColumnLevels.minByOrNull { abs(it - saved) } ?: 3)
     }
-
-    // Derived states
-    val columnCount = (currentStep / 3) + 1
-    val activeRatio = ratioList[currentStep % 3]
-
-    var gridScale by remember { mutableStateOf(1f) }
-
-    // Save settings when step changes
-    LaunchedEffect(currentStep) {
-        withContext(Dispatchers.IO) {
-            prefs.edit()
-                .putInt("gallery_columns", columnCount)
-                .putString("thumbnail_ratio", activeRatio)
-                .apply()
-        }
+    var thumbRatio by remember { mutableStateOf(prefs.getString("thumbnail_ratio", "3:4") ?: "3:4") }
+    val thumbnailAspectRatio = remember(thumbRatio) {
+        val parts = thumbRatio.split(":")
+        val w = parts.getOrNull(0)?.toFloatOrNull()
+        val h = parts.getOrNull(1)?.toFloatOrNull()
+        if (w != null && h != null && h > 0f) w / h else 0.75f
     }
 
     // Media picker launcher
@@ -536,6 +520,224 @@ fun GalleryScreen(
                     uriToCrop = null
                 }
             }
+
+    // ---- Datos derivados ----
+    val selected = uiState.selectedItems
+    val selecting = selected.isNotEmpty()
+
+    val filteredItems =
+            remember(uiState.mediaItems, uiState.activeTags, uiState.hiddenTags, uiState.ignoredFilterTags, uiState.tagFilterMode) {
+                val visibleItems = uiState.mediaItems.filter { item ->
+                    item.tags.none { it in uiState.hiddenTags }
+                }
+                if (uiState.activeTags.isEmpty()) {
+                    visibleItems
+                } else {
+                    visibleItems.filter { item ->
+                        SharedPreferencesManager.matchesTagFilter(
+                            item.tags, uiState.activeTags, uiState.ignoredFilterTags, uiState.tagFilterMode
+                        )
+                    }
+                }
+            }
+    val displayItems =
+            remember(filteredItems, query) {
+                val q = query.trim()
+                if (q.isEmpty()) filteredItems
+                else filteredItems.filter { item ->
+                    item.name.contains(q, ignoreCase = true) ||
+                            item.tags.any { it.contains(q, ignoreCase = true) }
+                }
+            }
+    val allSelected = displayItems.isNotEmpty() && displayItems.all { it.uri in selected }
+
+    // El ViewModel solo expone toggle: aplica un conjunto objetivo alternando la diferencia simétrica.
+    fun setSelection(target: Set<Uri>) {
+        val current = viewModel.uiState.value.selectedItems
+        ((current - target) + (target - current)).forEach { viewModel.toggleSelection(it) }
+    }
+
+    fun startCrop(uri: Uri) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !android.os.Environment.isExternalStorageManager()
+        ) {
+            val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            intent.data = Uri.parse("package:${activity.packageName}")
+            manageStorageLauncher.launch(intent)
+        } else {
+            uriToCrop = uri
+            CropHelper.launchCrop(activity, uri, cropLauncher)
+        }
+    }
+
+    LaunchedEffect(viewerUri, uiState.selectedItems) {
+        onGestureLockChanged(viewerUri != null || uiState.selectedItems.isNotEmpty())
+    }
+    // Al salir de la pantalla no se debe dejar el bloqueo activo
+    DisposableEffect(Unit) { onDispose { onGestureLockChanged(false) } }
+
+    LaunchedEffect(selecting) { if (selecting) { barExpanded = false; focusManager.clearFocus() } }
+    BackHandler(enabled = viewerUri == null && (selecting || barExpanded)) {
+        if (selecting) viewModel.deselectAll() else { barExpanded = false; focusManager.clearFocus() }
+    }
+
+    val topPadding by animateDpAsState(if (selecting) 52.dp else 0.dp, label = "grid-top-padding")
+
+    fun sortLabel(base: String, desc: SortOption, asc: SortOption): String {
+        val cur = uiState.sortOption
+        return base + if (cur == desc) " (↓)" else if (cur == asc) " (↑)" else ""
+    }
+    fun toggleSort(desc: SortOption, asc: SortOption) {
+        viewModel.setSortOption(if (uiState.sortOption == desc) asc else desc)
+    }
+
+    val menuActions = buildList {
+        add(BotleryActionItem(Icons.Default.Add, "Añadir media") {
+            pickMediaLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+        })
+        add(BotleryActionItem(Icons.Default.FilterList, "Filtrar tags") { showTagFilterSheet = true })
+        add(BotleryActionItem(Icons.Default.Tune, "Modo de filtro") { showTagFilterModeSheet = true })
+        add(BotleryActionItem(Icons.Default.VisibilityOff, "Tags ocultos") { showHiddenTagsSheet = true })
+        add(BotleryActionItem(Icons.Default.CalendarToday, sortLabel("Ordenar: Fecha", SortOption.DATE_DESC, SortOption.DATE_ASC)) {
+            toggleSort(SortOption.DATE_DESC, SortOption.DATE_ASC)
+        })
+        add(BotleryActionItem(Icons.Default.SortByAlpha, sortLabel("Ordenar: Nombre", SortOption.NAME_DESC, SortOption.NAME_ASC)) {
+            toggleSort(SortOption.NAME_DESC, SortOption.NAME_ASC)
+        })
+        add(BotleryActionItem(Icons.AutoMirrored.Filled.Label, sortLabel("Ordenar: Tags", SortOption.TAG_COUNT_DESC, SortOption.TAG_COUNT_ASC)) {
+            toggleSort(SortOption.TAG_COUNT_DESC, SortOption.TAG_COUNT_ASC)
+        })
+        add(BotleryActionItem(Icons.Default.AspectRatio, "Relación de aspecto") { showRatioSheet = true })
+        if (isWatch) add(BotleryActionItem(Icons.Default.Sync, "Sync reloj") { syncToWatch() })
+        if (uiState.activeTags.isNotEmpty() || query.isNotBlank()) {
+            add(BotleryActionItem(Icons.Default.FilterListOff, "Limpiar filtros") {
+                query = ""
+                viewModel.clearTagFilters()
+            })
+        }
+    }
+
+    val singleSelectedVideo = if (isWatch) {
+        uiState.mediaItems.filter { it.uri in selected }.takeIf { it.size == 1 && it.first().isVideo }?.firstOrNull()
+    } else null
+
+    val selectionActions = buildList {
+        add(BotleryActionItem(Icons.AutoMirrored.Filled.Label, "Etiquetas") {
+            tagFromViewer = false
+            showTagDialog = true
+        })
+        if (isWatch) add(BotleryActionItem(Icons.Default.Sync, "Sync reloj") { syncToWatch() })
+        if (singleSelectedVideo != null) {
+            add(BotleryActionItem(Icons.Default.ContentCut, "Editar video") { videoEditTarget = singleSelectedVideo.uri })
+        }
+        add(BotleryActionItem(Icons.Default.Delete, "Eliminar") {
+            deleteFromViewer = false
+            showDeleteConfirm = true
+        })
+    }
+
+    // ---- UI ----
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (displayItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                        text = when {
+                            query.isNotBlank() -> "No items match the search"
+                            uiState.activeTags.isEmpty() -> "No media. Tap + to add images or videos"
+                            else -> "No items match the selected tags"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            BotleryMediaGrid(
+                    items = displayItems,
+                    columns = columns,
+                    onColumnsChange = {
+                        columns = it
+                        prefs.edit().putInt("gallery_columns", it).apply()
+                    },
+                    gridState = gridState,
+                    contentPadding = PaddingValues(top = topPadding, bottom = 84.dp),
+                    selectedUris = selected,
+                    thumbnailAspectRatio = thumbnailAspectRatio,
+                    onTapItem = { item ->
+                        if (viewModel.uiState.value.selectedItems.isNotEmpty()) viewModel.toggleSelection(item.uri)
+                        else viewerUri = item.uri
+                    },
+                    onToggleSelection = { viewModel.toggleSelection(it) },
+                    onRangeSelection = { setSelection(it) },
+                    onListTouch = { barExpanded = false; focusManager.clearFocus() },
+                    itemBoundsRegistry = itemBoundsRegistry,
+            )
+        }
+
+        BotlerySelectionTopBar(
+                visible = selecting,
+                count = selected.size,
+                allSelected = allSelected,
+                onClose = { viewModel.deselectAll() },
+                onToggleAll = {
+                    if (allSelected) viewModel.deselectAll() else setSelection(displayItems.map { it.uri }.toSet())
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        BotleryBottomZone(
+                selecting = selecting,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                selection = { BotlerySelectionActionBar(actions = selectionActions) },
+                content = {
+                    BotleryCollapsibleBar(
+                            expanded = barExpanded,
+                            onExpand = { barExpanded = true },
+                            text = query,
+                            onTextChange = {
+                                // Chip colapsado "quitar filtro" llama con "" y query vacío: limpia tags
+                                if (it.isEmpty() && query.isEmpty() && uiState.activeTags.isNotEmpty()) {
+                                    viewModel.clearTagFilters()
+                                }
+                                query = it
+                            },
+                            menuActions = menuActions,
+                            activeFilter = when {
+                                query.isNotBlank() -> query
+                                uiState.activeTags.isNotEmpty() -> "${uiState.activeTags.size} tags"
+                                else -> ""
+                            },
+                            onSubmit = { barExpanded = false; focusManager.clearFocus() },
+                    )
+                }
+        )
+
+        viewerUri?.let { uri ->
+            val muteVideos = remember(uri) { prefs.getBoolean("mute_videos", false) }
+            BotleryMediaViewer(
+                    items = displayItems,
+                    initialUri = uri,
+                    muteVideos = muteVideos,
+                    isWatch = isWatch,
+                    originBounds = itemBoundsRegistry[uri],
+                    onDismiss = { viewerUri = null },
+                    onEditTags = { item ->
+                        setSelection(setOf(item.uri))
+                        tagFromViewer = true
+                        showTagDialog = true
+                    },
+                    onCropImage = { item -> startCrop(item.uri) },
+                    onEditWatchVideo = if (isWatch) ({ item -> videoEditTarget = item.uri }) else null,
+                    onDeleteItem = { item ->
+                        setSelection(setOf(item.uri))
+                        deleteFromViewer = true
+                        showDeleteConfirm = true
+                    },
+            )
+        }
+    }
+
     // Loading overlay with progress
     LoadingOverlay(
             isVisible = uiState.isLoading,
@@ -545,508 +747,6 @@ fun GalleryScreen(
             totalFiles = uiState.totalFiles,
             progress = uiState.loadingProgress
     )
-
-    val filteredItems =
-                remember(uiState.mediaItems, uiState.activeTags, uiState.hiddenTags, uiState.ignoredFilterTags, uiState.tagFilterMode) {
-                    val visibleItems = uiState.mediaItems.filter { item ->
-                        item.tags.none { it in uiState.hiddenTags }
-                    }
-                    if (uiState.activeTags.isEmpty()) {
-                        visibleItems
-                    } else {
-                        visibleItems.filter { item ->
-                            SharedPreferencesManager.matchesTagFilter(
-                                item.tags, uiState.activeTags, uiState.ignoredFilterTags, uiState.tagFilterMode
-                            )
-                        }
-                    }
-                }
-    val gridState = rememberLazyStaggeredGridState()
-
-    Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.background
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Single compact row: filter + clear + sort
-                        Row(
-                                modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalButton(
-                                onClick = { showTagFilterSheet = true },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .neumorphic(cornerRadius = 20.dp, elevation = 3.dp, blur = 6.dp)
-                            ) {
-                                Icon(Icons.Default.FilterList, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    if (uiState.activeTags.isEmpty()) {
-                                        "Filter by Tags"
-                                    } else {
-                                        "Filtering: ${uiState.activeTags.size} tags"
-                                    }
-                                )
-                            }
-                            if (uiState.activeTags.isNotEmpty()) {
-                                FilledTonalIconButton(
-                                    onClick = { viewModel.clearTagFilters() }
-                                ) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear filters")
-                                }
-                            }
-                        }
-
-                        // Sorting and Selection
-                        FlowRow(
-                                modifier =
-                                        Modifier.fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalArrangement = Arrangement.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // Sort Button
-                                Box {
-                                    TextButton(onClick = { showSortMenu = true }) {
-                                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Sort")
-                                    }
-                                    DropdownMenu(
-                                            expanded = showSortMenu,
-                                            onDismissRequest = { showSortMenu = false }
-                                    ) {
-                                        val current = uiState.sortOption
-                                        DropdownMenuItem(
-                                                text = { 
-                                                    val suffix = if (current == SortOption.DATE_DESC) " (Desc)" else if (current == SortOption.DATE_ASC) " (Asc)" else ""
-                                                    Text("By Date$suffix") 
-                                                },
-                                                onClick = {
-                                                    val next = if (current == SortOption.DATE_DESC) SortOption.DATE_ASC else SortOption.DATE_DESC
-                                                    viewModel.setSortOption(next)
-                                                    showSortMenu = false
-                                                }
-                                        )
-                                        DropdownMenuItem(
-                                                text = { 
-                                                    val suffix = if (current == SortOption.NAME_DESC) " (Desc)" else if (current == SortOption.NAME_ASC) " (Asc)" else ""
-                                                    Text("By Name$suffix") 
-                                                },
-                                                onClick = {
-                                                    val next = if (current == SortOption.NAME_DESC) SortOption.NAME_ASC else SortOption.NAME_DESC
-                                                    viewModel.setSortOption(next)
-                                                    showSortMenu = false
-                                                }
-                                        )
-                                        DropdownMenuItem(
-                                                text = { 
-                                                    val suffix = if (current == SortOption.TAG_COUNT_DESC) " (Desc)" else if (current == SortOption.TAG_COUNT_ASC) " (Asc)" else ""
-                                                    Text("By Tag Count$suffix") 
-                                                },
-                                                onClick = {
-                                                    val next = if (current == SortOption.TAG_COUNT_DESC) SortOption.TAG_COUNT_ASC else SortOption.TAG_COUNT_DESC
-                                                    viewModel.setSortOption(next)
-                                                    showSortMenu = false
-                                                }
-                                        )
-                                    }
-                                }
-
-                                if (uiState.selectedItems.isNotEmpty()) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "${uiState.selectedItems.size} sel",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    TextButton(onClick = { showTagDialog = true }) {
-                                        Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Tags")
-                                    }
-                                }
-                            }
-
-                            // Select/Deselect Buttons
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { viewModel.selectAll() }) {
-                                    Text("Sel All")
-                                }
-                                TextButton(onClick = { viewModel.deselectAll() }) {
-                                    Text("None")
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Watch mode: sync everything to the watch
-                    if (isWatch) {
-                        FloatingActionButton(
-                                onClick = { syncToWatch() },
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                                modifier = Modifier.neumorphic(
-                                    cornerRadius = 16.dp, elevation = 5.dp, blur = 10.dp,
-                                    backgroundColor = MaterialTheme.colorScheme.tertiaryContainer
-                                )
-                        ) {
-                            if (watchSyncInProgress) {
-                                CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            } else {
-                                Icon(Icons.Default.Sync, contentDescription = "Sync to watch")
-                            }
-                        }
-                    }
-
-                    // Watch mode: edit selected video (trim/ratio)
-                    if (isWatch) {
-                        val singleVideo = uiState.mediaItems
-                                .filter { it.uri in uiState.selectedItems }
-                                .takeIf { it.size == 1 && it.first().isVideo }
-                                ?.firstOrNull()
-                        if (singleVideo != null) {
-                            FloatingActionButton(
-                                    onClick = { videoEditTarget = singleVideo.uri },
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                                    modifier = Modifier.neumorphic(
-                                        cornerRadius = 16.dp, elevation = 5.dp, blur = 10.dp,
-                                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer
-                                    )
-                            ) { Icon(Icons.Default.ContentCut, contentDescription = "Edit video") }
-                        }
-                    }
-
-                    // Delete FAB (only show when items selected)
-                    if (uiState.selectedItems.isNotEmpty()) {
-                        FloatingActionButton(
-                                onClick = { viewModel.removeSelectedItems() },
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                                modifier = Modifier.neumorphic(
-                                    cornerRadius = 16.dp, elevation = 5.dp, blur = 10.dp,
-                                    backgroundColor = MaterialTheme.colorScheme.errorContainer
-                                )
-                        ) { Icon(Icons.Default.Delete, contentDescription = "Delete selected") }
-                    }
-
-                    // Add FAB
-                    FloatingActionButton(
-                            onClick = {
-                                pickMediaLauncher.launch(
-                                        PickVisualMediaRequest(
-                                                ActivityResultContracts.PickVisualMedia
-                                                        .ImageAndVideo
-                                        )
-                                )
-                            },
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                            modifier = Modifier.neumorphic(
-                                cornerRadius = 16.dp, elevation = 5.dp, blur = 10.dp,
-                                backgroundColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                    ) { Icon(Icons.Default.Add, contentDescription = "Add media") }
-                }
-            }
-    ) { paddingValues ->
-        if (filteredItems.isEmpty()) { // Empty state
-            Box(
-                    modifier = Modifier.fillMaxSize().padding(paddingValues = paddingValues),
-                    contentAlignment = Alignment.Center
-            ) {
-                Text(
-                        text = if (uiState.activeTags.isEmpty()) {
-                            "No media. Tap + to add images or videos"
-                        } else {
-                            "No items match the selected tags"
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            val columnSize =
-                    when (columnCount) {
-                        2 -> 180.dp
-                        3 -> 120.dp
-                        4 -> 90.dp
-                        5 -> 72.dp
-                        else -> 120.dp
-                    }
-            // Media grid
-            
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues = paddingValues) // Handle TopBar/BottomBar here
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            var previousDistance = -1f
-                            var isPinching = false
-
-                            do {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val changes = event.changes.filter { it.pressed }
-
-                                if (changes.size >= 2) {
-                                    isPinching = true
-                                    // Consume so cards below never see taps while pinching
-                                    event.changes.forEach { it.consume() }
-                                    var totalDistance = 0f
-                                    var count = 0
-                                    for (i in 0 until changes.size - 1) {
-                                        for (j in i + 1 until changes.size) {
-                                            val p1 = changes[i].position
-                                            val p2 = changes[j].position
-                                            val dx = p1.x - p2.x
-                                            val dy = p1.y - p2.y
-                                            totalDistance += sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-                                            count++
-                                        }
-                                    }
-                                    val currentDistance = if (count > 0) totalDistance / count else 0f
-                                    
-                                    if (previousDistance > 0f && currentDistance > 0f) {
-                                        val zoom = currentDistance / previousDistance
-                                        if (zoom != 1f) {
-                                            gridScale *= zoom
-                                            gridScale = gridScale.coerceIn(0.4f, 2.5f)
-                                            
-                                            // Thresholds for changing steps
-                                            if (gridScale < 0.6f) {
-                                                if (currentStep < (6 * 3) - 1) {
-                                                    currentStep++
-                                                    gridScale = 1f
-                                                }
-                                            } else if (gridScale > 1.5f) {
-                                                if (currentStep > 0) {
-                                                    currentStep--
-                                                    gridScale = 1f
-                                                }
-                                            }
-                                        }
-                                    }
-                                    previousDistance = currentDistance
-                                } else {
-                                    previousDistance = -1f
-                                    if (isPinching) {
-                                        // Keep consuming the gesture tail (finger lift)
-                                        // so no click/long-click fires on release
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            } while (event.changes.any { change -> change.pressed })
-                        }
-                    }
-            ) {
-                LazyVerticalStaggeredGrid(
-                    state = gridState,
-                    columns = StaggeredGridCells.Adaptive(minSize = columnSize),
-                    contentPadding =
-                            PaddingValues(
-                                    start = 8.dp,
-                                    end = 8.dp,
-                                    top = 8.dp,
-                                    bottom = 8.dp
-                            ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalItemSpacing = 8.dp,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(items = filteredItems, key = { it.uri }) { mediaItem ->
-                        MediaCard(
-                            uri = mediaItem.uri,
-                            isSelected = mediaItem.uri in uiState.selectedItems,
-                            isVideo = mediaItem.isVideo,
-                            thumbnailRatio = activeRatio,
-                            lastModified = mediaItem.lastModified,
-                            tagCount = mediaItem.tags.size,
-                            onClick = {
-                                viewModel.toggleSelection(mediaItem.uri)
-                            },
-                            onLongClick = {
-                                if (mediaItem.isVideo) {
-                                    videoPlayerUri = mediaItem.uri
-                                } else {
-                                    fullscreenImageUri = mediaItem.uri
-                                }
-                            },
-                            onCropClick = if (!mediaItem.isVideo) {
-                                {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                                        !android.os.Environment.isExternalStorageManager()
-                                    ) {
-                                        val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                                        intent.data = Uri.parse("package:${activity.packageName}")
-                                        manageStorageLauncher.launch(intent)
-                                    } else {
-                                        uriToCrop = mediaItem.uri
-                                        CropHelper.launchCrop(activity, mediaItem.uri, cropLauncher)
-                                    }
-                                }
-                            } else null,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                // Auto-hiding draggable fast-scroll thumb
-                var isThumbDragging by remember { mutableStateOf(false) }
-                var thumbVisible by remember { mutableStateOf(false) }
-                LaunchedEffect(gridState.isScrollInProgress, isThumbDragging) {
-                    if (gridState.isScrollInProgress || isThumbDragging) {
-                        thumbVisible = true
-                    } else {
-                        delay(1500)
-                        thumbVisible = false
-                    }
-                }
-                // Continuous progress: item index + sub-item offset, scaled by
-                // column count (staggered grid indices advance ~columnCount per row)
-                val scrollFraction by remember(columnCount) {
-                    derivedStateOf {
-                        val info = gridState.layoutInfo
-                        val scrollable = info.totalItemsCount - info.visibleItemsInfo.size
-                        if (scrollable <= 0) 0f
-                        else {
-                            val itemHeight = info.visibleItemsInfo
-                                .firstOrNull()?.size?.height?.takeIf { it > 0 } ?: 1
-                            val partial =
-                                gridState.firstVisibleItemScrollOffset.toFloat() / itemHeight
-                            ((gridState.firstVisibleItemIndex + partial * columnCount) /
-                                scrollable.toFloat()).coerceIn(0f, 1f)
-                        }
-                    }
-                }
-
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = thumbVisible,
-                    enter = androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier.fillMaxHeight().width(20.dp)
-                    ) {
-                        val thumbHeight = 64.dp
-                        val trackPx = constraints.maxHeight.toFloat()
-                        val thumbPx = with(androidx.compose.ui.platform.LocalDensity.current) {
-                            thumbHeight.toPx()
-                        }
-                        val maxOffset = (trackPx - thumbPx).coerceAtLeast(0f)
-
-                        // Local accumulator: the derived fraction is item-granular and
-                        // lags the gesture, so accumulating on it resets small drags
-                        var dragOffsetPx by remember { mutableStateOf(0f) }
-                        val thumbOffsetPx =
-                            if (isThumbDragging) dragOffsetPx
-                            else scrollFraction * maxOffset
-
-                        Box(
-                            // Drag anywhere on the 20dp edge strip while the thumb is visible
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(maxOffset) {
-                                    detectVerticalDragGestures(
-                                        onDragStart = { startOffset ->
-                                            isThumbDragging = true
-                                            dragOffsetPx =
-                                                (startOffset.y - thumbPx / 2f)
-                                                    .coerceIn(0f, maxOffset)
-                                        },
-                                        onDragEnd = { isThumbDragging = false },
-                                        onDragCancel = { isThumbDragging = false }
-                                    ) { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetPx =
-                                            (dragOffsetPx + dragAmount).coerceIn(0f, maxOffset)
-                                        val info = gridState.layoutInfo
-                                        val scrollable =
-                                            info.totalItemsCount - info.visibleItemsInfo.size
-                                        if (scrollable > 0 && maxOffset > 0f) {
-                                            val fraction = dragOffsetPx / maxOffset
-                                            val target = (fraction * scrollable)
-                                                .roundToInt()
-                                                .coerceIn(0, info.totalItemsCount - 1)
-                                            coroutineScope.launch {
-                                                gridState.scrollToItem(target)
-                                            }
-                                        }
-                                    }
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset {
-                                        IntOffset(0, thumbOffsetPx.roundToInt())
-                                    }
-                                    .padding(end = 4.dp)
-                                    .width(6.dp)
-                                    .height(thumbHeight)
-                                    .background(
-                                        MaterialTheme.colorScheme.primary.copy(
-                                            alpha = if (isThumbDragging) 1f else 0.75f
-                                        ),
-                                        androidx.compose.foundation.shape.RoundedCornerShape(3.dp)
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Fullscreen image viewer
-    fullscreenImageUri?.let { uri ->
-        val item = uiState.mediaItems.find { it.uri == uri }
-        FullscreenImageDialog(
-            uri = uri, 
-            name = item?.name ?: "",
-            onDismiss = { fullscreenImageUri = null }
-        )
-    }
-
-    // Video player
-    videoPlayerUri?.let { uri ->
-        val item = uiState.mediaItems.find { it.uri == uri }
-        VideoPlayerDialog(
-            uri = uri, 
-            name = item?.name ?: "",
-            onDismiss = { videoPlayerUri = null }
-        )
-    }
-
 
     videoEditTarget?.let { target ->
         WatchVideoEditorDialog(
@@ -1075,7 +775,7 @@ fun GalleryScreen(
             .filter { it.uri in uiState.selectedItems }
             .flatMap { it.tags }
             .toSet()
-            
+
         TagManagementDialog(
             availableTags = uiState.availableTags,
             selectedItemsTags = selectedItemsTags,
@@ -1084,7 +784,36 @@ fun GalleryScreen(
             onAutotag = {
                 viewModel.performAutoTag(uiState.selectedItems.toList())
             },
-            onDismiss = { showTagDialog = false }
+            onDismiss = {
+                showTagDialog = false
+                // Si venía del visor la selección fue temporal
+                if (tagFromViewer) { tagFromViewer = false; viewModel.deselectAll() }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteConfirm = false
+                if (deleteFromViewer) { deleteFromViewer = false; viewModel.deselectAll() }
+            },
+            title = { Text("Delete selected?") },
+            text = { Text("${selected.size} item(s) will be permanently deleted.") },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteConfirm = false
+                    deleteFromViewer = false
+                    viewerUri = null
+                    viewModel.removeSelectedItems()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    if (deleteFromViewer) { deleteFromViewer = false; viewModel.deselectAll() }
+                }) { Text("Cancel") }
+            }
         )
     }
 
@@ -1101,7 +830,7 @@ fun GalleryScreen(
             }
         )
     }
-    
+
     if (showTagFilterSheet) {
         TagFilterBottomSheet(
             availableTags = uiState.availableTags,
@@ -1111,7 +840,36 @@ fun GalleryScreen(
             onDismiss = { showTagFilterSheet = false }
         )
     }
+
+    if (showTagFilterModeSheet) {
+        TagFilterModeBottomSheet(
+            currentMode = uiState.tagFilterMode,
+            onDismiss = { showTagFilterModeSheet = false },
+            onSave = { viewModel.setTagFilterMode(it) }
+        )
+    }
+
+    if (showHiddenTagsSheet) {
+        HiddenTagsBottomSheet(
+            availableTags = uiState.availableTags,
+            hiddenTags = uiState.hiddenTags,
+            onDismiss = { showHiddenTagsSheet = false },
+            onSave = { viewModel.setHiddenTags(it) }
+        )
+    }
+
+    if (showRatioSheet) {
+        ThumbnailRatioBottomSheet(
+            selectedRatio = thumbRatio,
+            onRatioSelected = {
+                thumbRatio = it
+                prefs.edit().putString("thumbnail_ratio", it).apply()
+            },
+            onDismiss = { showRatioSheet = false }
+        )
+    }
 }
+
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
