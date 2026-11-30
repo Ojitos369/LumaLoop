@@ -496,42 +496,32 @@ fun GalleryScreen(
                 }
         )
 
-        viewerUri?.let { uri ->
-            val muteVideos = remember(uri) { prefs.getBoolean("mute_videos", false) }
-            BotleryMediaViewer(
-                    items = displayItems,
-                    initialUri = uri,
-                    muteVideos = muteVideos,
-                    isWatch = isWatch,
-                    originBounds = itemBoundsRegistry[uri],
-                    onDismiss = { viewerUri = null },
-                    onEditTags = { item ->
-                        setSelection(setOf(item.uri))
-                        tagFromViewer = true
-                        showTagDialog = true
-                    },
-                    onEditMedia = { item -> editorTarget = item },
-                    onDeleteItem = { item ->
-                        setSelection(setOf(item.uri))
-                        deleteFromViewer = true
-                        showDeleteConfirm = true
-                    },
-            )
+        if (editorTarget == null) {
+            viewerUri?.let { uri ->
+                val muteVideos = remember(uri) { prefs.getBoolean("mute_videos", false) }
+                BotleryMediaViewer(
+                        items = displayItems,
+                        initialUri = uri,
+                        muteVideos = muteVideos,
+                        isWatch = isWatch,
+                        originBounds = itemBoundsRegistry[uri],
+                        onDismiss = { viewerUri = null },
+                        onEditTags = { item ->
+                            setSelection(setOf(item.uri))
+                            tagFromViewer = true
+                            showTagDialog = true
+                        },
+                        onEditMedia = { item -> editorTarget = item },
+                        onDeleteItem = { item ->
+                            setSelection(setOf(item.uri))
+                            deleteFromViewer = true
+                            showDeleteConfirm = true
+                        },
+                )
+            }
         }
-    }
 
-    // Loading overlay with progress
-    LoadingOverlay(
-            isVisible = uiState.isLoading,
-            title = uiState.loadingTitle,
-            currentFileName = uiState.currentFileName,
-            processedFiles = uiState.processedFiles,
-            totalFiles = uiState.totalFiles,
-            progress = uiState.loadingProgress
-    )
-
-    editorTarget?.let { target ->
-        Box(Modifier.fillMaxSize()) {
+        editorTarget?.let { target ->
             GalaxyMediaEditor(
                 activity = activity, uri = target.uri, isVideo = target.isVideo, isWatch = isWatch,
                 onDismiss = { editorTarget = null },
@@ -590,6 +580,16 @@ fun GalleryScreen(
             )
         }
     }
+
+    // Loading overlay with progress
+    LoadingOverlay(
+            isVisible = uiState.isLoading,
+            title = uiState.loadingTitle,
+            currentFileName = uiState.currentFileName,
+            processedFiles = uiState.processedFiles,
+            totalFiles = uiState.totalFiles,
+            progress = uiState.loadingProgress
+    )
 
     if (showTagDialog) {
         val selectedItemsTags = uiState.mediaItems
