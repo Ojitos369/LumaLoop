@@ -31,7 +31,10 @@ data class MediaItem(
         val isVideo: Boolean = false,
         val name: String = "",
         val lastModified: Long = 0,
-        val tags: List<String> = emptyList()
+        val tags: List<String> = emptyList(),
+        val width: Int = 0,
+        val height: Int = 0,
+        val orientation: Int = 0
 )
 
 enum class SortOption {
@@ -160,11 +163,13 @@ class GalleryViewModel(
 
             // Query MediaStore in batches if necessary
             try {
-                val projection = arrayOf(
+                val baseProjection = arrayOf(
                     MediaStore.MediaColumns._ID,
                     MediaStore.MediaColumns.DISPLAY_NAME,
                     MediaStore.MediaColumns.DATE_MODIFIED,
-                    MediaStore.MediaColumns.MIME_TYPE
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.MediaColumns.WIDTH,
+                    MediaStore.MediaColumns.HEIGHT
                 )
 
                 // Query Images
@@ -177,6 +182,12 @@ class GalleryViewModel(
                 )
 
                 contentUris.forEach { contentUri ->
+                    // Orientación: MediaColumns desde API 29; antes solo existe en Images.
+                    val projection = when {
+                        android.os.Build.VERSION.SDK_INT >= 29 -> baseProjection + MediaStore.MediaColumns.ORIENTATION
+                        contentUri == MediaStore.Images.Media.EXTERNAL_CONTENT_URI -> baseProjection + MediaStore.Images.Media.ORIENTATION
+                        else -> baseProjection
+                    }
                     context.contentResolver.query(
                         contentUri,
                         projection,
@@ -188,6 +199,9 @@ class GalleryViewModel(
                         val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                         val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
                         val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                        val widthColumn = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                        val heightColumn = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                        val orientationColumn = cursor.getColumnIndex("orientation")
 
                         while (cursor.moveToNext()) {
                             val id = cursor.getString(idColumn)
@@ -201,7 +215,10 @@ class GalleryViewModel(
                                     uri = uri,
                                     isVideo = mimeType?.startsWith("video/") == true,
                                     name = name,
-                                    lastModified = lastModified
+                                    lastModified = lastModified,
+                                    width = if (widthColumn >= 0) cursor.getInt(widthColumn) else 0,
+                                    height = if (heightColumn >= 0) cursor.getInt(heightColumn) else 0,
+                                    orientation = if (orientationColumn >= 0) cursor.getInt(orientationColumn) else 0
                                 )
                             }
                         }

@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -89,7 +93,8 @@ private val AzulSeleccion = Color(0xFF2196F3)
  * (o deselecciona, según el estado inicial de la celda) el rango continuo, con auto-scroll en los bordes
  * superior/inferior; lo demás pasa al desplazamiento y al toque de las celdas.
  *
- * Toda celda ocupa `1.dp` de separación y respeta [thumbnailAspectRatio] (ancho/alto, > 0).
+ * Toda celda ocupa `1.dp` de separación y respeta [thumbnailAspectRatio] (ancho/alto, > 0), salvo en el nivel de
+ * proporción original (2 columnas), donde cada fila se justifica con la proporción real de cada medio.
  * [onListTouch] se llama en cada primer dedo que toca la lista.
  */
 @Composable
@@ -302,28 +307,66 @@ fun BotleryMediaGrid(
         if (!zoom.ocupado && tamano.width > 0) zoom.tamano = tamano
 
         val cols = zoom.base
-        val px = if (cols <= 3) 512 else 256
+        val proporcion = cols == NIVEL_PROPORCION && zoom.tamano.width > 0
+        val px = if (proporcion) 640 else if (cols <= 3) 512 else 256
         val modoSeleccion = selectedUris.isNotEmpty()
         // Cuadrícula real: solo la del nivel de reposo (durante el gesto no cambia ni se recompone).
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(cols),
-            state = gridState,
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(items, key = { it.uri.toString() }) { item ->
-                BotleryCelda(
-                    item = item,
-                    seleccionada = item.uri in selectedUris,
-                    modoSeleccion = modoSeleccion,
-                    ratio = ratio,
-                    bitmaps = bitmaps,
-                    px = px,
-                    onTap = { onTapItem(item) },
-                    registry = itemBoundsRegistry,
-                )
+        if (proporcion) {
+            // Nivel de proporción original: filas justificadas sobre Fixed(SUBCOLUMNAS), la misma aritmética que el lienzo.
+            val r = zoom.rejilla(cols)
+            key(NIVEL_PROPORCION) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(SUBCOLUMNAS),
+                    state = gridState,
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(
+                        items,
+                        key = { _, it -> it.uri.toString() },
+                        span = { i, _ -> GridItemSpan(if (i < r.spanDe.size) r.spanDe[i] else SUBCOLUMNAS) },
+                    ) { i, item ->
+                        val alto = if (i < r.filaDe.size) r.filaAlto[r.filaDe[i]] else 1
+                        val fin = i >= r.finDeFila.size || r.finDeFila[i]
+                        Box(Modifier.height(with(densidad) { alto.toDp() }).padding(end = if (fin) 0.dp else 1.dp)) {
+                            BotleryCelda(
+                                item = item,
+                                seleccionada = item.uri in selectedUris,
+                                modoSeleccion = modoSeleccion,
+                                ratio = null,
+                                bitmaps = bitmaps,
+                                px = px,
+                                ajustar = true,
+                                onTap = { onTapItem(item) },
+                                registry = itemBoundsRegistry,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(cols),
+                state = gridState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(items, key = { it.uri.toString() }) { item ->
+                    BotleryCelda(
+                        item = item,
+                        seleccionada = item.uri in selectedUris,
+                        modoSeleccion = modoSeleccion,
+                        ratio = ratio,
+                        bitmaps = bitmaps,
+                        px = px,
+                        onTap = { onTapItem(item) },
+                        registry = itemBoundsRegistry,
+                    )
+                }
             }
         }
 
@@ -365,9 +408,10 @@ private fun BotleryCelda(
     item: MediaItem,
     seleccionada: Boolean,
     modoSeleccion: Boolean,
-    ratio: Float,
+    ratio: Float?,
     bitmaps: BotleryBitmaps,
     px: Int,
+    ajustar: Boolean = false,
     onTap: () -> Unit,
     registry: MutableMap<Uri, Rect>?,
 ) {
@@ -376,13 +420,13 @@ private fun BotleryCelda(
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "escala-celda",
     )
-    val miniatura by produceState<ImageBitmap?>(bitmaps.peek(item.uri), item.uri, px) {
-        bitmaps.cargar(item, px)?.let { value = it }
+    val miniatura by produceState<ImageBitmap?>(bitmaps.peek(item.uri), item.uri, px, ajustar) {
+        bitmaps.cargar(item, px, ajustar)?.let { value = it }
     }
     DisposableEffect(item.uri, registry) { onDispose { registry?.remove(item.uri) } }
     Box(
         Modifier
-            .aspectRatio(ratio)
+            .then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize())
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .onGloballyPositioned { coords -> registry?.set(item.uri, coords.boundsInRoot()) }
             .clickable(onClick = onTap),

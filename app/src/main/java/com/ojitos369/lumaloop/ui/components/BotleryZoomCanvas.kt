@@ -41,37 +41,170 @@ import kotlin.math.roundToInt
 /** Escalera de columnas del zoom continuo (los niveles se encadenan en un mismo gesto). */
 val BotleryColumnLevels = listOf(2, 3, 4, 5, 6)
 
+/** Nivel de proporción original: filas justificadas (como la galería de Galaxy). Cuenta como «2 columnas» en la escalera. */
+const val NIVEL_PROPORCION = 2
+
+/** Subcolumnas de la cuadrícula real en el nivel de proporción original (cada elemento ocupa un tramo de ellas). */
+const val SUBCOLUMNAS = 120
+
+/** Alto objetivo de una fila justificada, en fracción del ancho (medido en la galería de Samsung: entre 0,624 y 0,639). */
+const val ALTO_OBJETIVO_FILA = 0.63f
+
+/** Proporción ancho/alto de un elemento según MediaStore (sin abrir el archivo); 1 si falta. */
+fun razonDe(item: MediaItem): Float {
+    var w = item.width; var h = item.height
+    if (item.orientation == 90 || item.orientation == 270) { val t = w; w = h; h = t }
+    if (w <= 0 || h <= 0) return 1f
+    return (w.toFloat() / h).coerceIn(0.25f, 4f)
+}
+
+/**
+ * Filas justificadas de [razones] para un ancho [ancho] con separación [sep]: cada fila crece mientras su alto
+ * se acerca más a [objetivo]. Devuelve, por fila, el final (exclusivo) y su alto; la última fila no se estira
+ * por encima del objetivo (queda corta).
+ */
+fun filasJustificadas(razones: FloatArray, ancho: Float, sep: Float, objetivo: Float): List<Pair<Int, Float>> {
+    val filas = ArrayList<Pair<Int, Float>>()
+    var i = 0
+    val n = razones.size
+    while (i < n) {
+        var suma = razones[i]
+        var k = 1
+        var alto = ancho / suma
+        while (i + k < n) {
+            val s2 = suma + razones[i + k]
+            val a2 = (ancho - sep * k) / s2
+            if (abs(a2 - objetivo) < abs(alto - objetivo)) { suma = s2; alto = a2; k++ } else break
+        }
+        if (i + k == n && alto > objetivo) alto = objetivo
+        filas += (i + k) to alto
+        i += k
+    }
+    return filas
+}
+
 /**
  * Geometría de un nivel por aritmética, igual que `LazyVerticalGrid(Fixed(cols))` con `spacedBy(sep)` y celdas
  * de proporción [ratio] (ancho/alto): ancho entero por casilla, el sobrante a las primeras; la fila mide lo que
- * su casilla más ancha. Coordenadas `top` de contenido (sin relleno superior).
+ * su casilla más ancha. En [NIVEL_PROPORCION] la cuadrícula real es `Fixed(SUBCOLUMNAS)` sin separación
+ * horizontal: cada elemento ocupa [spanDe] subcolumnas y lleva la separación como relleno final
+ * ([finDeFila] = sin relleno), y las filas se justifican con la proporción real de cada medio.
+ * Coordenadas `top` de contenido (sin relleno superior).
  */
-internal class BotleryRejilla(val cols: Int, anchoUtil: Int, val sep: Int, val padIzq: Int, ratio: Float, val n: Int) {
-    val anchos = IntArray(cols)
-    val xs = IntArray(cols)
-    val rowH: Int
-    val filas: Int = if (n == 0) 0 else (n + cols - 1) / cols
-    val paso: Int
+internal class BotleryRejilla(val cols: Int, anchoUtil: Int, val sep: Int, val padIzq: Int, ratio: Float, items: List<MediaItem>) {
+    val proporcion = cols == NIVEL_PROPORCION
+    private val slots = if (proporcion) SUBCOLUMNAS else cols
+    val anchos = IntArray(slots)
+    val xs = IntArray(slots)
+    val n = items.size
+    val filaTop: IntArray
+    val filaAlto: IntArray
+    val filaPrimero: IntArray
+    val filas: Int
+    val filaDe = IntArray(n)
+    val colDe = IntArray(n)
+    val xDe = IntArray(n)
+    val anchoDe = IntArray(n)
+    val spanDe = IntArray(n) { 1 }
+    val finDeFila = BooleanArray(n)
     val altoContenido: Int
+    /** Alto de fila + separación, solo como medida aproximada (precarga). */
+    val paso: Int
 
     init {
-        val util = (anchoUtil - sep * (cols - 1)).coerceAtLeast(cols)
-        val base = util / cols
-        val resto = util % cols
+        val sepH = if (proporcion) 0 else sep
+        val util = (anchoUtil - sepH * (slots - 1)).coerceAtLeast(slots)
+        val base = util / slots
+        val resto = util % slots
         var x = padIzq
-        for (j in 0 until cols) {
+        for (j in 0 until slots) {
             anchos[j] = base + if (j < resto) 1 else 0
             xs[j] = x
-            x += anchos[j] + sep
+            x += anchos[j] + sepH
         }
-        rowH = (anchos[0] / ratio).roundToInt().coerceAtLeast(1)
-        paso = rowH + sep
-        altoContenido = if (filas == 0) 0 else filas * rowH + (filas - 1) * sep
+        val tops = IntArray(n + 1)
+        val altos = IntArray(n + 1)
+        val primeros = IntArray(n + 1)
+        var f = -1
+        var y = 0
+        fun filaNueva(i: Int, alto: Int) {
+            if (f >= 0) y += altos[f] + sep
+            f++
+            tops[f] = y; primeros[f] = i; altos[f] = alto
+        }
+        if (!proporcion) {
+            val rowH = (anchos[0] / ratio).roundToInt().coerceAtLeast(1)
+            for (i in 0 until n) {
+                val c = i % cols
+                if (c == 0) filaNueva(i, rowH)
+                filaDe[i] = f; colDe[i] = c; xDe[i] = xs[c]; anchoDe[i] = anchos[c]; finDeFila[i] = c == cols - 1
+            }
+        } else if (n > 0) {
+            val total = anchoUtil.toFloat().coerceAtLeast(1f)
+            val objetivo = total * ALTO_OBJETIVO_FILA
+            val razones = FloatArray(n) { razonDe(items[it]) }
+            var desde = 0
+            for ((hasta, altoF) in filasJustificadas(razones, total, sep.toFloat(), objetivo)) {
+                filaNueva(desde, altoF.roundToInt().coerceAtLeast(1))
+                // Límites en subcolumnas por redondeo acumulado; una fila llena acaba exacto en SUBCOLUMNAS.
+                var suma = 0f
+                for (k in desde until hasta) suma += razones[k] * altoF
+                val llena = suma + sep * (hasta - desde - 1) >= total - 1f
+                var acum = 0f
+                var b0 = 0
+                for (k in desde until hasta) {
+                    val ultimo = k == hasta - 1
+                    acum += razones[k] * altoF + if (ultimo) 0f else sep.toFloat()
+                    var b1 = if (ultimo && llena) SUBCOLUMNAS else (acum / total * SUBCOLUMNAS).roundToInt()
+                    b1 = b1.coerceIn(b0 + 1, SUBCOLUMNAS - (hasta - 1 - k))
+                    filaDe[k] = f; colDe[k] = b0; spanDe[k] = b1 - b0; finDeFila[k] = ultimo
+                    xDe[k] = xs[b0]
+                    var w = 0
+                    for (j in b0 until b1) w += anchos[j]
+                    anchoDe[k] = if (ultimo) w else (w - sep).coerceAtLeast(1)
+                    b0 = b1
+                }
+                desde = hasta
+            }
+        }
+        filas = f + 1
+        filaTop = tops.copyOf(filas)
+        filaAlto = altos.copyOf(filas)
+        filaPrimero = primeros.copyOf(filas)
+        altoContenido = if (filas == 0) 0 else filaTop[filas - 1] + filaAlto[filas - 1]
+        paso = if (filas == 0) 1 else ((altoContenido + sep).toFloat() / filas).roundToInt().coerceAtLeast(1)
     }
 
-    fun top(i: Int): Int = (i / cols) * paso
-    fun filaEn(y: Float): Int = if (filas == 0) 0 else (y / paso).toInt().coerceIn(0, filas - 1)
-    fun colEn(x: Float): Int { var c = 0; for (j in 0 until cols) if (xs[j] <= x) c = j; return c }
+    fun top(i: Int): Int = filaTop[filaDe[i]]
+    fun alto(i: Int): Int = filaAlto[filaDe[i]]
+
+    /** Primera fila cuyo final pasa de [y] (búsqueda binaria). */
+    fun filaEn(y: Float): Int {
+        if (filas == 0) return 0
+        var lo = 0
+        var hi = filas - 1
+        while (lo < hi) {
+            val m = (lo + hi) ushr 1
+            if (filaTop[m] + filaAlto[m] <= y) lo = m + 1 else hi = m
+        }
+        return lo
+    }
+
+    /** Elemento de la fila [f] bajo la coordenada [x] (el último cuyo borde izquierdo no pasa de ella). */
+    fun colEn(f: Int, x: Float): Int {
+        val ini = filaPrimero[f]
+        val fin = if (f + 1 < filas) filaPrimero[f + 1] else n
+        var k = ini
+        for (i in ini until fin) if (xDe[i] <= x) k = i
+        return k
+    }
+
+    /** Índice del elemento bajo ([x], [y]) en coordenadas de contenido; -1 si no hay. */
+    fun indiceEn(x: Float, y: Float): Int {
+        if (filas == 0 || y < 0f || y > altoContenido) return -1
+        return colEn(filaEn(y), x)
+    }
+
     fun desplazamientoMax(altoVisor: Int, padSup: Int, padInf: Int): Float =
         (altoContenido + padSup + padInf - altoVisor).coerceAtLeast(0).toFloat()
 
@@ -79,7 +212,7 @@ internal class BotleryRejilla(val cols: Int, anchoUtil: Int, val sep: Int, val p
     fun posicionPara(s: Float): Pair<Int, Int> {
         if (filas == 0) return 0 to 0
         val f = filaEn(s)
-        return f * cols to (s - f * paso).toInt().coerceAtLeast(0)
+        return filaPrimero[f] to (s - filaTop[f]).toInt().coerceAtLeast(0)
     }
 }
 
@@ -106,9 +239,9 @@ internal class BotleryBitmaps(private val context: Context) {
         return null
     }
 
-    /** Devuelve la miniatura (de caché si ya tiene al menos ~75 % de [px]) o la carga. */
-    suspend fun cargar(item: MediaItem, px: Int): ImageBitmap? {
-        cache.get(item.uri)?.let { if (item.isVideo || it.width >= px * 3 / 4) return it }
+    /** Devuelve la miniatura (de caché si ya tiene al menos ~75 % de [px] en su lado mayor) o la carga; [ajustar] = Scale.FIT (conserva la proporción completa). */
+    suspend fun cargar(item: MediaItem, px: Int, ajustar: Boolean = false): ImageBitmap? {
+        cache.get(item.uri)?.let { if (item.isVideo || maxOf(it.width, it.height) >= px * 3 / 4) return it }
         if (item.uri in fallidos) return cache.get(item.uri)
         enCurso.add(item.uri)
         try {
@@ -118,7 +251,7 @@ internal class BotleryBitmaps(private val context: Context) {
                 val req = ImageRequest.Builder(context)
                     .data(item.uri)
                     .size(px, px)
-                    .scale(Scale.FILL)
+                    .scale(if (ajustar) Scale.FIT else Scale.FILL)
                     .allowHardware(false)
                     .build()
                 val result = Coil.imageLoader(context).execute(req)
@@ -171,14 +304,13 @@ internal fun botleryPintarNivel(
     val dst = RectF()
     var f = r.filaEn(desde - y0)
     while (f < r.filas) {
-        val top = y0 + f * r.paso
+        val top = y0 + r.filaTop[f]
         if (top > hasta) break
-        val ini = f * r.cols
-        val fin = minOf(ini + r.cols, items.size)
+        val ini = r.filaPrimero[f]
+        val fin = if (f + 1 < r.filas) r.filaPrimero[f + 1] else items.size
         for (i in ini until fin) {
-            val c = i - ini
-            val x = r.xs[c].toFloat()
-            dst.set(x, top, x + r.anchos[c], top + r.rowH)
+            val x = r.xDe[i].toFloat()
+            dst.set(x, top, x + r.anchoDe[i], top + r.filaAlto[f])
             val b = bitmaps.de(items[i])?.asAndroidBitmap()
             if (b == null) {
                 lienzo.drawRect(dst, marcador)
@@ -228,7 +360,7 @@ internal class BotleryZoom(columnas: Int, private val alcance: CoroutineScope) {
     fun rejilla(c: Int): BotleryRejilla {
         val clave = listOf(System.identityHashCode(items), items.size, tamano.width, padIzq, padDer, sep, ratio)
         if (clave != claveRejillas) { rejillas.clear(); claveRejillas = clave }
-        return rejillas.getOrPut(c) { BotleryRejilla(c, tamano.width - padIzq - padDer, sep, padIzq, ratio, items.size) }
+        return rejillas.getOrPut(c) { BotleryRejilla(c, tamano.width - padIzq - padDer, sep, padIzq, ratio, items) }
     }
 
     /** Desplazamiento de contenido actual de la cuadrícula real (en reposo). */
@@ -243,16 +375,14 @@ internal class BotleryZoom(columnas: Int, private val alcance: CoroutineScope) {
         val r = rejilla(base)
         if (r.filas == 0) return -1
         val y = p.y - padSup + scrollActual(estado)
-        if (y < 0f || y > r.altoContenido) return -1
-        val i = r.filaEn(y) * base + r.colEn(p.x)
-        return if (i in items.indices) i else -1
+        return r.indiceEn(p.x, y)
     }
 
     /** Desplazamiento del nivel [c] con la celda ancla bajo el pivote en la misma fracción vertical. */
     fun desplazamiento(c: Int): Float = desplazamientos.getOrPut(c) {
         val r = rejilla(c)
         if (r.filas == 0 || ancla !in items.indices) return@getOrPut 0f
-        val s = padSup + r.top(ancla) + fraccion * r.rowH - pivote.y
+        val s = padSup + r.top(ancla) + fraccion * r.alto(ancla) - pivote.y
         s.coerceIn(0f, r.desplazamientoMax(tamano.height, padSup, padInf))
     }
 
@@ -279,8 +409,8 @@ internal class BotleryZoom(columnas: Int, private val alcance: CoroutineScope) {
         val scroll = scrollActual(estado)
         desplazamientos[base] = scroll
         val cy = scroll + pivote.y - padSup
-        ancla = (r.filaEn(cy) * base + r.colEn(pivote.x)).coerceAtMost(items.size - 1)
-        fraccion = ((cy - r.top(ancla)) / r.rowH).coerceIn(0f, 1f)
+        ancla = r.colEn(r.filaEn(cy), pivote.x).coerceIn(0, items.size - 1)
+        fraccion = ((cy - r.top(ancla)) / r.alto(ancla)).coerceIn(0f, 1f)
     }
 
     fun iniciar(centro: Offset, caja: IntSize) {
