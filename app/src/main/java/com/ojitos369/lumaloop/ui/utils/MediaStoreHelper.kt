@@ -20,12 +20,25 @@ object MediaStoreHelper {
             val inputStream = context.contentResolver.openInputStream(sourceUri) ?: return@withContext null
             
             // Get MIME type
-            val mimeType = context.contentResolver.getType(sourceUri) ?: "image/jpeg"
+            val mimeType = context.contentResolver.getType(sourceUri) ?: run {
+                val path = sourceUri.path.orEmpty()
+                val name = if (path.substringAfterLast('/', "").contains('.')) path else originalName.orEmpty()
+                when (name.substringAfterLast('.', "").lowercase()) {
+                    "mp4" -> "video/mp4"
+                    "webm" -> "video/webm"
+                    "mkv" -> "video/x-matroska"
+                    "3gp" -> "video/3gpp"
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "image/jpeg"
+                }
+            }
             val isVideo = mimeType.startsWith("video/")
             
             // Determine file extension
             val extension = when {
                 mimeType.contains("mp4") -> ".mp4"
+                mimeType.contains("matroska") -> ".mkv"
                 mimeType.contains("3gp") -> ".3gp"
                 mimeType.contains("webm") -> ".webm"
                 mimeType.contains("png") -> ".png"

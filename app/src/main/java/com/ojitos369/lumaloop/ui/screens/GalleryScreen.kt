@@ -38,7 +38,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yalantis.ucrop.UCrop
 import com.ojitos369.lumaloop.preferences.SharedPreferencesManager
 import com.ojitos369.lumaloop.ui.components.BotleryActionItem
 import com.ojitos369.lumaloop.ui.components.BotleryBottomZone
@@ -48,15 +47,15 @@ import com.ojitos369.lumaloop.ui.components.BotleryMediaGrid
 import com.ojitos369.lumaloop.ui.components.BotleryMediaViewer
 import com.ojitos369.lumaloop.ui.components.BotlerySelectionActionBar
 import com.ojitos369.lumaloop.ui.components.BotlerySelectionTopBar
-import com.ojitos369.lumaloop.ui.components.CropHelper
+import com.ojitos369.lumaloop.ui.components.GalaxyMediaEditor
 import com.ojitos369.lumaloop.ui.components.HiddenTagsBottomSheet
 import com.ojitos369.lumaloop.ui.components.LoadingOverlay
 import com.ojitos369.lumaloop.ui.components.TagFilterBottomSheet
 import com.ojitos369.lumaloop.ui.components.TagFilterModeBottomSheet
 import com.ojitos369.lumaloop.ui.components.ThumbnailRatioBottomSheet
-import com.ojitos369.lumaloop.ui.components.WatchVideoEditorDialog
 import com.ojitos369.lumaloop.ui.components.registerGridScrollToTop
 import com.ojitos369.lumaloop.ui.utils.WatchRepo
+import com.ojitos369.lumaloop.ui.utils.MediaStoreHelper
 import android.widget.Toast
 import java.io.File
 import kotlin.math.abs
@@ -99,8 +98,7 @@ fun GalleryScreen(
     val gridState = rememberLazyGridState()
     registerGridScrollToTop(gridState)
 
-    // Crop state
-    var uriToCrop by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var editorTarget by remember { mutableStateOf<MediaItem?>(null) }
 
     // Diálogos / hojas
     var showTagDialog by remember { mutableStateOf(false) }
@@ -120,7 +118,6 @@ fun GalleryScreen(
     // Watch mode state (Sync + video editor)
     val watchSyncScope = rememberCoroutineScope()
     var watchSyncInProgress by remember { mutableStateOf(false) }
-    var videoEditTarget by remember { mutableStateOf<Uri?>(null) }
 
     fun syncToWatch() {
         if (watchSyncInProgress) return
@@ -281,6 +278,10 @@ fun GalleryScreen(
                                     Log.e("GalleryScreen", "Failed to update metadata", e)
                                 }
 
+                                val imageLoader = coil.Coil.imageLoader(activity)
+                                imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key(targetUri.toString()))
+                                imageLoader.diskCache?.remove(targetUri.toString())
+                                if (viewerUri == targetUri) viewerUri = null
                                 delay(500)
                                 viewModel.loadMediaItems()
                                 Log.d(
@@ -318,209 +319,6 @@ fun GalleryScreen(
         }
     }
 
-    // Launcher for MANAGE_EXTERNAL_STORAGE intent
-    val manageStorageLauncher =
-            rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.StartActivityForResult()
-            ) {
-                // Check if permission is granted after returning from settings
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    if (android.os.Environment.isExternalStorageManager()) {
-                        Log.d("GalleryScreen", "MANAGE_EXTERNAL_STORAGE granted")
-                    } else {
-                        Log.d("GalleryScreen", "MANAGE_EXTERNAL_STORAGE denied")
-                    }
-                }
-            }
-
-    // Crop launcher
-    val cropLauncher =
-            rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.StartActivityForResult()
-            ) { result ->
-                Log.d("GalleryScreen", "Crop result code: ${result.resultCode}")
-                if (result.resultCode == Activity.RESULT_OK) {
-                    val resultUri = UCrop.getOutput(result.data!!)
-                    Log.d("GalleryScreen", "Crop result URI: $resultUri, Target URI: $uriToCrop")
-
-                    if (resultUri != null && uriToCrop != null) {
-                        val targetUri = uriToCrop!!
-                        coroutineScope.launch {
-                            try {
-                                Log.d("GalleryScreen", "Starting overwrite operation...")
-                                // Overwrite original file
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        val inputStream =
-                                                activity.contentResolver.openInputStream(resultUri)
-                                        var outputStream: java.io.OutputStream? = null
-                                        try {
-                                            outputStream =
-                                                    activity.contentResolver.openOutputStream(
-                                                            targetUri,
-                                                            "w"
-                                                    )
-                                        } catch (e: Exception) {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                                            e is
-                                                                    android.app.RecoverableSecurityException
-                                            ) {
-                                                // If we have MANAGE_EXTERNAL_STORAGE, this
-                                                // shouldn't happen, but just in case
-                                                if (Build.VERSION.SDK_INT >=
-                                                                Build.VERSION_CODES.R &&
-                                                                !android.os.Environment
-                                                                        .isExternalStorageManager()
-                                                ) {
-                                                    Log.d(
-                                                            "GalleryScreen",
-                                                            "Caught RecoverableSecurityException, requesting MANAGE_EXTERNAL_STORAGE"
-                                                    )
-                                                    val intent =
-                                                            Intent(
-                                                                    android.provider.Settings
-                                                                            .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
-                                                            )
-                                                    intent.data =
-                                                            Uri.parse(
-                                                                    "package:${activity.packageName}"
-                                                            )
-                                                    manageStorageLauncher.launch(intent)
-                                                    return@withContext
-                                                }
-
-                                                Log.d(
-                                                        "GalleryScreen",
-                                                        "Caught RecoverableSecurityException, requesting permission"
-                                                )
-                                                pendingOverwrite = resultUri to targetUri
-                                                val intentSender =
-                                                        e.userAction.actionIntent.intentSender
-                                                val intent =
-                                                        androidx.activity.result.IntentSenderRequest
-                                                                .Builder(intentSender)
-                                                                .build()
-                                                intentSenderLauncher.launch(intent)
-                                                return@withContext
-                                            } else {
-                                                Log.w(
-                                                        "GalleryScreen",
-                                                        "Failed to open output stream with 'w', trying 'wt'",
-                                                        e
-                                                )
-                                                try {
-                                                    outputStream =
-                                                            activity.contentResolver
-                                                                    .openOutputStream(
-                                                                            targetUri,
-                                                                            "wt"
-                                                                    )
-                                                } catch (e2: Exception) {
-                                                    Log.e(
-                                                            "GalleryScreen",
-                                                            "Failed to open output stream with 'wt'",
-                                                            e2
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        if (inputStream != null && outputStream != null) {
-                                            inputStream.use { input ->
-                                                outputStream.use { output -> input.copyTo(output) }
-                                            }
-                                            Log.d("GalleryScreen", "File overwritten successfully")
-
-                                            // Delete temp file
-                                            try {
-                                                File(resultUri.path!!).delete()
-                                            } catch (e: Exception) {}
-
-                                            // Force update
-                                            withContext(Dispatchers.Main) {
-                                                // Force MediaStore update for the original URI
-                                                // Use MediaScannerConnection to force a re-scan of
-                                                // the file
-                                                val path =
-                                                        com.ojitos369.lumaloop.ui
-                                                                .utils.MediaStoreHelper
-                                                                .getRealPathFromUri(
-                                                                        activity,
-                                                                        targetUri
-                                                                )
-                                                if (path != null) {
-                                                    android.media.MediaScannerConnection.scanFile(
-                                                            activity,
-                                                            arrayOf(path),
-                                                            arrayOf(
-                                                                    "image/jpeg"
-                                                            ), // Assuming JPEG for now, ideally get
-                                                            // from MIME type
-                                                            null
-                                                    )
-                                                    Log.d(
-                                                            "GalleryScreen",
-                                                            "Triggered MediaScannerConnection for $path"
-                                                    )
-                                                } else {
-                                                    Log.w(
-                                                            "GalleryScreen",
-                                                            "Could not get real path for $targetUri, fallback to reload"
-                                                    )
-                                                }
-
-                                                // Clear Coil cache to force immediate update
-                                                val imageLoader = coil.Coil.imageLoader(activity)
-                                                imageLoader.memoryCache?.remove(
-                                                        coil.memory.MemoryCache.Key(
-                                                                targetUri.toString()
-                                                        )
-                                                )
-                                                imageLoader.diskCache?.remove(targetUri.toString())
-                                                Log.d(
-                                                        "GalleryScreen",
-                                                        "Cleared Coil cache for $targetUri"
-                                                )
-
-                                                delay(1000) // Wait a bit longer for the scanner
-                                                viewModel.loadMediaItems()
-                                            }
-                                        } else {
-                                            Log.e(
-                                                    "GalleryScreen",
-                                                    "Failed to open streams. Input: $inputStream, Output: $outputStream"
-                                            )
-                                        }
-                                    } catch (e: Exception) {
-                                        Log.e("GalleryScreen", "Error in crop flow", e)
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                Log.e("GalleryScreen", "Error in crop flow", e)
-                            }
-                        }
-                    } else {
-                        Log.e(
-                                "GalleryScreen",
-                                "Missing URIs. Result: $resultUri, Target: $uriToCrop"
-                        )
-                    }
-                    uriToCrop = null
-                } else if (result.resultCode == Activity.RESULT_CANCELED) {
-                    Log.d("GalleryScreen", "Crop cancelled")
-                    val resultUri = UCrop.getOutput(result.data ?: Intent())
-                    if (resultUri != null) {
-                        try {
-                            File(resultUri.path!!).delete()
-                        } catch (e: Exception) {}
-                    }
-                    uriToCrop = null
-                } else {
-                    Log.e("GalleryScreen", "Crop failed with result code: ${result.resultCode}")
-                    uriToCrop = null
-                }
-            }
-
     // ---- Datos derivados ----
     val selected = uiState.selectedItems
     val selecting = selected.isNotEmpty()
@@ -557,27 +355,14 @@ fun GalleryScreen(
         ((current - target) + (target - current)).forEach { viewModel.toggleSelection(it) }
     }
 
-    fun startCrop(uri: Uri) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            !android.os.Environment.isExternalStorageManager()
-        ) {
-            val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            intent.data = Uri.parse("package:${activity.packageName}")
-            manageStorageLauncher.launch(intent)
-        } else {
-            uriToCrop = uri
-            CropHelper.launchCrop(activity, uri, cropLauncher)
-        }
-    }
-
-    LaunchedEffect(viewerUri, uiState.selectedItems) {
-        onGestureLockChanged(viewerUri != null || uiState.selectedItems.isNotEmpty())
+    LaunchedEffect(viewerUri, editorTarget, uiState.selectedItems) {
+        onGestureLockChanged(viewerUri != null || editorTarget != null || uiState.selectedItems.isNotEmpty())
     }
     // Al salir de la pantalla no se debe dejar el bloqueo activo
     DisposableEffect(Unit) { onDispose { onGestureLockChanged(false) } }
 
     LaunchedEffect(selecting) { if (selecting) { barExpanded = false; focusManager.clearFocus() } }
-    BackHandler(enabled = viewerUri == null && (selecting || barExpanded)) {
+    BackHandler(enabled = editorTarget == null && viewerUri == null && (selecting || barExpanded)) {
         if (selecting) viewModel.deselectAll() else { barExpanded = false; focusManager.clearFocus() }
     }
 
@@ -619,9 +404,7 @@ fun GalleryScreen(
         }
     }
 
-    val singleSelectedVideo = if (isWatch) {
-        uiState.mediaItems.filter { it.uri in selected }.takeIf { it.size == 1 && it.first().isVideo }?.firstOrNull()
-    } else null
+    val singleSelectedItem = uiState.mediaItems.filter { it.uri in selected }.singleOrNull()
 
     val selectionActions = buildList {
         add(BotleryActionItem(Icons.AutoMirrored.Filled.Label, "Etiquetas") {
@@ -629,8 +412,8 @@ fun GalleryScreen(
             showTagDialog = true
         })
         if (isWatch) add(BotleryActionItem(Icons.Default.Sync, "Sync reloj") { syncToWatch() })
-        if (singleSelectedVideo != null) {
-            add(BotleryActionItem(Icons.Default.ContentCut, "Editar video") { videoEditTarget = singleSelectedVideo.uri })
+        if (singleSelectedItem != null) {
+            add(BotleryActionItem(Icons.Default.Edit, "Editar") { editorTarget = singleSelectedItem })
         }
         add(BotleryActionItem(Icons.Default.Delete, "Eliminar") {
             deleteFromViewer = false
@@ -727,8 +510,7 @@ fun GalleryScreen(
                         tagFromViewer = true
                         showTagDialog = true
                     },
-                    onCropImage = { item -> startCrop(item.uri) },
-                    onEditWatchVideo = if (isWatch) ({ item -> videoEditTarget = item.uri }) else null,
+                    onEditMedia = { item -> editorTarget = item },
                     onDeleteItem = { item ->
                         setSelection(setOf(item.uri))
                         deleteFromViewer = true
@@ -748,26 +530,65 @@ fun GalleryScreen(
             progress = uiState.loadingProgress
     )
 
-    videoEditTarget?.let { target ->
-        WatchVideoEditorDialog(
-            activity = activity,
-            uri = target,
-            onDismiss = { videoEditTarget = null },
-            onSaved = { newUri ->
-                videoEditTarget = null
-                watchSyncScope.launch {
-                    val exported = newUri.path?.let { File(it) }
-                    val albumUri = exported?.let { WatchRepo.addFileToWatchAlbum(activity, it) }
-                    exported?.delete()
-                    if (albumUri != null) {
-                        viewModel.removeAfterMove(listOf(target))
-                        Toast.makeText(activity, "Video edited. Tap Sync to send", Toast.LENGTH_LONG).show()
+    editorTarget?.let { target ->
+        Box(Modifier.fillMaxSize()) {
+            GalaxyMediaEditor(
+                activity = activity, uri = target.uri, isVideo = target.isVideo, isWatch = isWatch,
+                onDismiss = { editorTarget = null },
+                onExported = { exportedFile, saveAsCopy ->
+            editorTarget = null
+            watchSyncScope.launch {
+                try {
+                    if (isWatch) {
+                        if (!saveAsCopy && !target.isVideo) {
+                            val saved = WatchRepo.saveWatchCrop(activity, target.uri, Uri.fromFile(exportedFile))
+                            exportedFile.delete()
+                            Toast.makeText(activity, if (saved) "Crop saved for watch" else "Could not save crop", Toast.LENGTH_LONG).show()
+                        } else {
+                            val saved = WatchRepo.addFileToWatchAlbum(activity, exportedFile)
+                            exportedFile.delete()
+                            if (saved != null) {
+                                if (!saveAsCopy) viewModel.removeAfterMove(listOf(target.uri))
+                                Toast.makeText(activity, "Saved. Tap Sync to send", Toast.LENGTH_LONG).show()
+                            } else Toast.makeText(activity, "Could not save edited media", Toast.LENGTH_LONG).show()
+                        }
+                    } else if (saveAsCopy) {
+                        val baseName = target.name.substringBeforeLast('.', target.name)
+                        val saved = MediaStoreHelper.copyToPublicAlbum(activity, Uri.fromFile(exportedFile), baseName + "_edited", albumName)
+                        exportedFile.delete()
+                        viewModel.loadMediaItems()
+                        Toast.makeText(activity, if (saved != null) "Saved as copy" else "Could not save copy", Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(activity, "Could not save edited video", Toast.LENGTH_LONG).show()
+                        try {
+                            withContext(Dispatchers.IO) {
+                                activity.contentResolver.openInputStream(Uri.fromFile(exportedFile))!!.use { input ->
+                                    activity.contentResolver.openOutputStream(target.uri, "w")!!.use { output -> input.copyTo(output) }
+                                }
+                            }
+                            exportedFile.delete()
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                activity.contentResolver.update(target.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }, null, null)
+                                activity.contentResolver.update(target.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                            }
+                            val loader = coil.Coil.imageLoader(activity)
+                            loader.memoryCache?.remove(coil.memory.MemoryCache.Key(target.uri.toString()))
+                            loader.diskCache?.remove(target.uri.toString())
+                            viewModel.loadMediaItems()
+                            if (viewerUri == target.uri) viewerUri = null
+                            Toast.makeText(activity, "Saved", Toast.LENGTH_SHORT).show()
+                        } catch (e: android.app.RecoverableSecurityException) {
+                            pendingOverwrite = Uri.fromFile(exportedFile) to target.uri
+                            intentSenderLauncher.launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build())
+                        }
                     }
+                } catch (e: Exception) {
+                    Log.e("GalleryScreen", "Failed to save edited media", e)
+                    Toast.makeText(activity, "Could not save edited media", Toast.LENGTH_LONG).show()
                 }
             }
-        )
+                }
+            )
+        }
     }
 
     if (showTagDialog) {

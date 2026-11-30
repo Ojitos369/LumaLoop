@@ -26,11 +26,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
-import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,8 +87,7 @@ fun BotleryMediaViewer(
     originBounds: Rect? = null,
     onDismiss: () -> Unit,
     onEditTags: (MediaItem) -> Unit,
-    onCropImage: (MediaItem) -> Unit,
-    onEditWatchVideo: ((MediaItem) -> Unit)? = null,
+    onEditMedia: (MediaItem) -> Unit,
     onDeleteItem: (MediaItem) -> Unit,
 ) {
     if (items.isEmpty()) {
@@ -292,15 +290,8 @@ fun BotleryMediaViewer(
                 IconButton(onClick = { onEditTags(currentItem) }) {
                     Icon(Icons.Filled.Label, contentDescription = "Etiquetas", tint = Color.White)
                 }
-                if (!currentItem.isVideo) {
-                    IconButton(onClick = { onCropImage(currentItem) }) {
-                        Icon(Icons.Filled.Crop, contentDescription = "Recortar", tint = Color.White)
-                    }
-                }
-                if (isWatch && currentItem.isVideo && onEditWatchVideo != null) {
-                    IconButton(onClick = { onEditWatchVideo(currentItem) }) {
-                        Icon(Icons.Filled.Watch, contentDescription = "Editar video reloj", tint = Color.White)
-                    }
+                IconButton(onClick = { onEditMedia(currentItem) }) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Editar", tint = Color.White)
                 }
                 IconButton(onClick = { onDeleteItem(currentItem) }) {
                     Icon(Icons.Filled.Delete, contentDescription = "Eliminar", tint = Color.White)
