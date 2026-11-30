@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,7 +66,12 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
         scope.launch { pagerState.animateScrollToPage(0) }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground
+    ) {
+    Box(Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
             beyondBoundsPageCount = 1,
@@ -115,5 +121,6 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
                 }
             }
         }
+    }
     }
 }
