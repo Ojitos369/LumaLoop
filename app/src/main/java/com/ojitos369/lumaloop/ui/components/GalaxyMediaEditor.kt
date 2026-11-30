@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -384,7 +387,18 @@ fun GalaxyMediaEditor(
     }
 
     BackHandler(enabled = exporting) { /* bloqueado mientras exporta */ }
-    BackHandler(enabled = !exporting) { onDismiss() }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    BackHandler(enabled = !exporting) {
+        if (params != initialParams) confirmDiscard = true else onDismiss()
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("¿Descartar cambios?") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; onDismiss() }) { Text("Descartar") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancelar") } },
+        )
+    }
 
     // ---- geometría ----
     val rot = ((params.rotationDegrees % 360) + 360) % 360
@@ -497,7 +511,7 @@ fun GalaxyMediaEditor(
                             val minPx = with(density) { 48.dp.toPx() }
                             var handle by remember { mutableStateOf(GxHandle.None) }
                             Canvas(
-                                Modifier.fillMaxSize().pointerInput(fw, fh, ox, oy) {
+                                Modifier.fillMaxSize().systemGestureExclusion().pointerInput(fw, fh, ox, oy) {
                                     detectDragGestures(
                                         onDragStart = { o ->
                                             beginGesture()
@@ -655,7 +669,7 @@ fun GalaxyMediaEditor(
                 val curDur by rememberUpdatedState(durationMs)
                 val curPos by rememberUpdatedState(playPos)
                 Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).height(56.dp)
+                    Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp).systemGestureExclusion().height(56.dp)
                         .clip(RoundedCornerShape(6.dp)).background(Color(0xFF222222))
                         .onSizeChanged { tlW = it.width.toFloat() }
                         .pointerInput(Unit) {
