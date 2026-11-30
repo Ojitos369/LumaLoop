@@ -10,6 +10,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -512,19 +516,20 @@ fun GalaxyMediaEditor(
                             var handle by remember { mutableStateOf(GxHandle.None) }
                             Canvas(
                                 Modifier.fillMaxSize().systemGestureExclusion().pointerInput(fw, fh, ox, oy) {
-                                    detectDragGestures(
-                                        onDragStart = { o ->
-                                            beginGesture()
-                                            val p = curParams
-                                            val r = Rect(
-                                                ox + p.cropLeft * fw, oy + p.cropTop * fh,
-                                                ox + p.cropRight * fw, oy + p.cropBottom * fh
-                                            )
-                                            handle = gxHit(r, o, tolPx)
-                                        },
-                                        onDragEnd = { handle = GxHandle.None; endGesture() },
-                                        onDragCancel = { handle = GxHandle.None; endGesture() },
-                                        onDrag = { change, d ->
+                                    awaitEachGesture {
+                                        // hit-test en el down (detectDragGestures da la posición tras el slop)
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val p0 = curParams
+                                        val r0 = Rect(
+                                            ox + p0.cropLeft * fw, oy + p0.cropTop * fh,
+                                            ox + p0.cropRight * fw, oy + p0.cropBottom * fh
+                                        )
+                                        handle = gxHit(r0, down.position, tolPx)
+                                        if (handle == GxHandle.None) return@awaitEachGesture
+                                        down.consume()
+                                        beginGesture()
+                                        drag(down.id) { change ->
+                                            val d = change.positionChange()
                                             change.consume()
                                             val p = curParams
                                             val r = Rect(
@@ -537,7 +542,9 @@ fun GalaxyMediaEditor(
                                                 cropRight = n.right / fw, cropBottom = n.bottom / fh
                                             )
                                         }
-                                    )
+                                        handle = GxHandle.None
+                                        endGesture()
+                                    }
                                 }
                             ) {
                                 val p = params
