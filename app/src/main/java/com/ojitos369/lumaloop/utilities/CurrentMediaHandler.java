@@ -254,6 +254,7 @@ public class CurrentMediaHandler {
                 }
 
                 if (videoSurfaceTexture != null) {
+                    glRenderer.makeCurrent(); // detach from our own context, not another engine's
                     videoSurfaceTexture.release();
                     videoSurfaceTexture = null;
                 }
@@ -271,6 +272,10 @@ public class CurrentMediaHandler {
                         return; // released or replaced
                     }
                     try {
+                        // Another engine (preview / home) may have left its context current.
+                        if (!glRenderer.makeCurrent()) {
+                            return;
+                        }
                         surfaceTexture.updateTexImage();
                         surfaceTexture.getTransformMatrix(videoTransform);
                         glRenderer.setVideoTransform(videoTransform);
@@ -804,6 +809,9 @@ public class CurrentMediaHandler {
             videoSurface = null;
         }
         if (videoSurfaceTexture != null) {
+            if (glRenderer != null) {
+                glRenderer.makeCurrent();
+            }
             videoSurfaceTexture.release();
             videoSurfaceTexture = null;
         }

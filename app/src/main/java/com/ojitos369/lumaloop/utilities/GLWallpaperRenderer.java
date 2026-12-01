@@ -263,6 +263,23 @@ public class GLWallpaperRenderer {
         }
     }
 
+    /**
+     * Binds this renderer's context and surface to the calling (main) thread. Every engine
+     * (home screen and the picker preview) has its own renderer on the same thread, so the
+     * context left current by another engine must be replaced before any GL call here,
+     * including SurfaceTexture.updateTexImage() of our video texture.
+     */
+    public boolean makeCurrent() {
+        if (egl == null || eglDisplay == null || eglContext == null || eglSurface == null) {
+            return false;
+        }
+        if (eglContext.equals(egl.eglGetCurrentContext())
+                && eglSurface.equals(egl.eglGetCurrentSurface(EGL10.EGL_DRAW))) {
+            return true;
+        }
+        return egl.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext);
+    }
+
     private void initEGL() {
         egl = (EGL10) EGLContext.getEGL();
         eglDisplay = egl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY);
@@ -335,7 +352,7 @@ public class GLWallpaperRenderer {
      * picture (the bitmap may be downsampled); 0 means "use the bitmap size".
      */
     public void uploadImage(Bitmap bitmap, int logicalW, int logicalH) {
-        if (bitmap == null || bitmap.isRecycled())
+        if (bitmap == null || bitmap.isRecycled() || !makeCurrent())
             return;
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureIdImage);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
@@ -344,7 +361,7 @@ public class GLWallpaperRenderer {
     }
 
     public void uploadNextImage(Bitmap bitmap, int logicalW, int logicalH) {
-        if (bitmap == null || bitmap.isRecycled())
+        if (bitmap == null || bitmap.isRecycled() || !makeCurrent())
             return;
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureIdImageNext);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
@@ -391,7 +408,7 @@ public class GLWallpaperRenderer {
     }
 
     public void drawVideo() {
-        if (eglSurface == null)
+        if (eglSurface == null || !makeCurrent())
             return;
         if (!updateViewport())
             return;
@@ -432,7 +449,7 @@ public class GLWallpaperRenderer {
     }
 
     private void drawImageInternal(float mix) {
-        if (eglSurface == null)
+        if (eglSurface == null || !makeCurrent())
             return;
         if (!updateViewport())
             return;
