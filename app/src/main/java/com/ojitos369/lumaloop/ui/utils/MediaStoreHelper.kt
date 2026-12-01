@@ -81,21 +81,31 @@ object MediaStoreHelper {
             
             // Insert into MediaStore
             val newUri = context.contentResolver.insert(collection, contentValues)
-                ?: return@withContext null
-            
-            // Copy content
-            context.contentResolver.openOutputStream(newUri)?.use { outputStream ->
-                inputStream.copyTo(outputStream)
+            if (newUri == null) {
+                inputStream.close()
+                return@withContext null
             }
-            
+
+            // Copy content; on any failure remove the pending row so no
+            // invisible/incomplete entry is left behind.
+            try {
+                inputStream.use { input ->
+                    val output = context.contentResolver.openOutputStream(newUri)
+                        ?: throw java.io.IOException("No output stream for $newUri")
+                    output.use { input.copyTo(it) }
+                }
+            } catch (e: Exception) {
+                try { context.contentResolver.delete(newUri, null, null) } catch (_: Exception) {}
+                throw e
+            }
+
             // Mark as not pending
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 contentValues.clear()
                 contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 context.contentResolver.update(newUri, contentValues, null, null)
             }
-            
-            inputStream.close()
+
             Log.d(TAG, "Successfully copied to album: $newUri")
             newUri
         } catch (e: Exception) {
