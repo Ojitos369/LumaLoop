@@ -21,7 +21,6 @@ package com.ojitos369.lumaloop.utilities;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.os.Handler;
@@ -37,9 +36,6 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -50,7 +46,13 @@ import com.ojitos369.lumaloop.preferences.SharedPreferencesManager;
 /**
  * Drives the slideshow. All state is touched on the main thread (public entry points
  * are called from the wallpaper engine on the main looper and internal work is posted
- * to {@link #mainHandler}); only bitmap decoding runs on {@link #imageExecutor}.
+ * to {@link #mainHandler}); only decoding (images and the video color thumbnail) runs on
+ * {@link #imageExecutor}, and its results are published back on the main thread and dropped
+ * if {@link #loadGeneration} changed meanwhile.
+ *
+ * Lifecycle: {@link #stop()} (surface destroyed) frees GL, ExoPlayer and the surfaces but
+ * keeps the current item; {@link #restart} (surface created again) shows it again;
+ * {@link #release()} (engine destroyed) also shuts the executor down.
  */
 public class CurrentMediaHandler {
     private static final String TAG = "CurrentMediaHandler";
@@ -91,6 +93,16 @@ public class CurrentMediaHandler {
     private boolean imageLoadPending = false;
     /** Incremented on every prepareMedia/stop: stale async results are dropped. */
     private int loadGeneration = 0;
+
+    /** Decode parameters of the image on screen, to know if a bigger surface needs a re-decode. */
+    private Uri decodedUri;
+    private int decodedW;
+    private int decodedH;
+    private int decodedSample;
+
+    /** Video interrupted by stop(): resumed from this position when it is shown again. */
+    private Uri resumeVideoUri;
+    private long resumeVideoPositionMs = 0;
 
     /** Consecutive items that failed to load; reset on the first success. */
     private int consecutiveFailures = 0;
@@ -215,9 +227,17 @@ public class CurrentMediaHandler {
             initializeExoPlayer();
 
             // Initialize GL renderer if needed
+            boolean rendererCreated = false;
             if (glRenderer == null && surfaceHolder != null) {
-                glRenderer = new GLWallpaperRenderer(context);
-                glRenderer.setSurface(surfaceHolder);
+                GLWallpaperRenderer renderer = new GLWallpaperRenderer(context);
+                try {
+                    renderer.setSurface(surfaceHolder);
+                } catch (RuntimeException e) {
+                    renderer.release();
+                    throw e;
+                }
+                glRenderer = renderer;
+                rendererCreated = true;
             }
             if (glRenderer == null) {
                 throw new IllegalStateException("No surface to render on");
@@ -267,14 +287,23 @@ public class CurrentMediaHandler {
                 exoPlayer.setVolume(manager.getMuteVideos() ? 0f : 1f);
                 exoPlayer.setMediaItem(mediaItem);
                 exoPlayer.prepare();
+                if (uri.equals(resumeVideoUri) && resumeVideoPositionMs > 0) {
+                    // Surface re-created after stop(): continue where it was.
+                    exoPlayer.seekTo(resumeVideoPositionMs);
+                }
+                resumeVideoUri = null;
+                resumeVideoPositionMs = 0;
                 if (!isPaused) {
                     exoPlayer.play();
                 }
                 Log.d(TAG, "Video playback started");
+                loadVideoColors(uri, generation);
             } else {
                 // For images:
-                final boolean wasVideoPlaying = isVideoPlaying;
+                // No fade from a video or from a renderer that was just (re)created (empty texture).
+                final boolean directUpload = isVideoPlaying || rendererCreated;
                 isVideoPlaying = false;
+                resumeVideoUri = null;
                 exoPlayer.stop();
                 exoPlayer.clearMediaItems();
                 cancelImageTimer();
@@ -283,10 +312,11 @@ public class CurrentMediaHandler {
                 final int reqW = width;
                 final int reqH = height;
                 final boolean centerMode = readDisplayMode() == GLWallpaperRenderer.MODE_CENTER;
+                final MediaInfo media = currentMedia;
                 imageExecutor.execute(() -> {
-                    DecodedImage decoded;
+                    MediaLoader.DecodedImage decoded;
                     try {
-                        decoded = decodeImage(uri, reqW, reqH, centerMode);
+                        decoded = MediaLoader.decodeImage(context, uri, reqW, reqH, centerMode, MAX_TEXTURE_SIDE);
                     } catch (Exception | OutOfMemoryError e) {
                         mainHandler.post(() -> {
                             if (generation == loadGeneration) {
@@ -296,7 +326,7 @@ public class CurrentMediaHandler {
                         });
                         return;
                     }
-                    final DecodedImage image = decoded;
+                    final MediaLoader.DecodedImage image = decoded;
                     mainHandler.post(() -> {
                         if (generation != loadGeneration || isVideoPlaying || glRenderer == null) {
                             image.bitmap.recycle(); // stale result
@@ -304,8 +334,9 @@ public class CurrentMediaHandler {
                         }
                         imageLoadPending = false;
                         consecutiveFailures = 0;
-                        if (wasVideoPlaying) {
-                            // Transition from video to image: just upload and draw
+                        rememberDecode(uri, image);
+                        publishColors(media, image.colorBitmap);
+                        if (directUpload) {
                             glRenderer.uploadImage(image.bitmap, image.width, image.height);
                             image.bitmap.recycle();
                             glRenderer.drawImage();
@@ -323,64 +354,87 @@ public class CurrentMediaHandler {
         }
     }
 
-    private static final class DecodedImage {
-        final Bitmap bitmap;
-        final int width;  // original width
-        final int height; // original height
+    private void rememberDecode(Uri uri, MediaLoader.DecodedImage image) {
+        decodedUri = uri;
+        decodedW = image.width;
+        decodedH = image.height;
+        decodedSample = image.sample;
+    }
 
-        DecodedImage(Bitmap bitmap, int width, int height) {
-            this.bitmap = bitmap;
-            this.width = width;
-            this.height = height;
+    /** Sets the color bitmap of {@code media} (if still current) and notifies the listeners. */
+    private void publishColors(MediaInfo media, Bitmap colors) {
+        if (media == null || media != currentMedia) {
+            return;
         }
+        if (colors != null) {
+            media.setImage(colors);
+        }
+        notifyNextMediaListeners(media);
+    }
+
+    /** Reads a small video frame off the main thread, only for WallpaperColors. */
+    private void loadVideoColors(Uri uri, int generation) {
+        final MediaInfo media = currentMedia;
+        if (media == null) {
+            return;
+        }
+        if (media.getImage() != null) {
+            notifyNextMediaListeners(media); // already known (shown again after stop)
+            return;
+        }
+        imageExecutor.execute(() -> {
+            Bitmap colors = MediaLoader.loadVideoColorBitmap(context, uri);
+            mainHandler.post(() -> {
+                if (generation == loadGeneration) {
+                    publishColors(media, colors);
+                }
+            });
+        });
     }
 
     /**
-     * Decodes {@code uri} downsampled to the surface size (keeps both sides >= the
-     * surface, so Fill/Fit lose no visible detail) and never above MAX_TEXTURE_SIDE.
-     * In Center mode the image is shown 1:1, so it is only capped. Runs off the main thread.
+     * The surface grew (or the display mode changed) and the image on screen was decoded
+     * with a coarser inSampleSize than the new size needs: decode it again and replace the
+     * texture in place, without advancing or touching the countdown.
      */
-    private DecodedImage decodeImage(Uri uri, int reqW, int reqH, boolean centerMode) throws IOException {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-            if (in == null) {
-                throw new FileNotFoundException("No stream for " + uri);
+    private void redecodeCurrentImageIfNeeded() {
+        if (!runnable || isVideoPlaying || imageLoadPending || glRenderer == null || currentMedia == null
+                || decodedSample <= 1 || !currentMedia.getUri().equals(decodedUri)) {
+            return;
+        }
+        final boolean centerMode = readDisplayMode() == GLWallpaperRenderer.MODE_CENTER;
+        int needed = MediaGeometry.sampleSize(decodedW, decodedH, width, height, centerMode, MAX_TEXTURE_SIDE);
+        if (needed >= decodedSample) {
+            return; // current texture already has enough detail
+        }
+        Log.d(TAG, "Re-decoding current image: sample " + decodedSample + " -> " + needed);
+        final int generation = loadGeneration; // not incremented: a new item cancels this
+        final Uri uri = decodedUri;
+        final int reqW = width;
+        final int reqH = height;
+        imageExecutor.execute(() -> {
+            MediaLoader.DecodedImage image;
+            try {
+                image = MediaLoader.decodeImage(context, uri, reqW, reqH, centerMode, MAX_TEXTURE_SIDE);
+            } catch (Exception | OutOfMemoryError e) {
+                Log.w(TAG, "Re-decode failed, keeping the current texture", e);
+                return;
             }
-            BitmapFactory.decodeStream(in, null, bounds);
-        }
-        int srcW = bounds.outWidth;
-        int srcH = bounds.outHeight;
-        if (srcW <= 0 || srcH <= 0) {
-            throw new IOException("Not a decodable image: " + uri);
-        }
-
-        int sample = 1;
-        if (!centerMode && reqW > 0 && reqH > 0) {
-            while ((srcW / (sample * 2)) >= reqW && (srcH / (sample * 2)) >= reqH) {
-                sample *= 2;
-            }
-        }
-        while ((srcW / sample) > MAX_TEXTURE_SIDE || (srcH / sample) > MAX_TEXTURE_SIDE) {
-            sample *= 2;
-        }
-
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = sample;
-        Bitmap bitmap;
-        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-            if (in == null) {
-                throw new FileNotFoundException("No stream for " + uri);
-            }
-            bitmap = BitmapFactory.decodeStream(in, null, options);
-        }
-        if (bitmap == null) {
-            throw new IOException("Decoder returned null for " + uri);
-        }
-        return new DecodedImage(bitmap, srcW, srcH);
+            mainHandler.post(() -> {
+                if (generation != loadGeneration || isVideoPlaying || glRenderer == null
+                        || isTransitionRunning() || currentMedia == null || !uri.equals(currentMedia.getUri())) {
+                    image.bitmap.recycle();
+                    return;
+                }
+                glRenderer.uploadImage(image.bitmap, image.width, image.height);
+                image.bitmap.recycle();
+                rememberDecode(uri, image);
+                glRenderer.drawImage();
+            });
+        });
     }
 
-    private void startImageTransition(DecodedImage image) {
+    private void startImageTransition(MediaLoader.DecodedImage image) {
         if (glRenderer == null) {
             image.bitmap.recycle();
             return;
@@ -481,6 +535,68 @@ public class CurrentMediaHandler {
         }
     }
 
+    /**
+     * The surface changed size (rotation, resize): redraws the current item at the new
+     * size without advancing. Re-decodes the image only if its sample is now too coarse.
+     */
+    public void onSurfaceResized(SurfaceHolder holder, int width, int height) {
+        boolean sizeChanged = width != this.width || height != this.height;
+        this.width = width;
+        this.height = height;
+        this.surfaceHolder = holder;
+        if (!runnable) {
+            return;
+        }
+        if (glRenderer == null) {
+            // Renderer was dropped (new surface): show the current item again.
+            if (currentMedia != null && !imageLoadPending) {
+                prepareMedia(currentMedia.getUri(), currentMedia.isVideo());
+            }
+            return;
+        }
+        try {
+            glRenderer.resizeSurface(holder);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Cannot resize EGL surface: recreating the renderer", e);
+            updateSurface(holder);
+            if (currentMedia != null) {
+                prepareMedia(currentMedia.getUri(), currentMedia.isVideo());
+            }
+            return;
+        }
+        redrawCurrent();
+        if (sizeChanged) {
+            redecodeCurrentImageIfNeeded();
+        }
+    }
+
+    /**
+     * The surface was created again after {@link #stop()} (same engine): restarts the
+     * handler and shows the current item (a video continues where it was). If the handler
+     * is still running it is just a resize.
+     */
+    public void restart(SurfaceHolder holder, int width, int height, boolean visible) {
+        if (runnable) {
+            onSurfaceResized(holder, width, height);
+            return;
+        }
+        Log.d(TAG, "restart(): surface re-created");
+        this.surfaceHolder = holder;
+        this.width = width;
+        this.height = height;
+        runnable = true;
+        isPaused = !visible;
+        consecutiveFailures = 0;
+        if (imageExecutor.isShutdown()) {
+            imageExecutor = Executors.newSingleThreadExecutor();
+        }
+        if (currentMedia != null) {
+            prepareMedia(currentMedia.getUri(), currentMedia.isVideo());
+        } else {
+            forceNextMedia(context);
+        }
+    }
+
     public void addNextMediaListener(NextMediaListener l) {
         this.nextMediaListeners.add(l);
     }
@@ -504,9 +620,7 @@ public class CurrentMediaHandler {
     }
 
     public void setDimensions(int width, int height, Context context) {
-        this.width = width;
-        this.height = height;
-        updateAfter(context, 0);
+        onSurfaceResized(surfaceHolder, width, height);
     }
 
     public void startTimer(Context context) {
@@ -565,17 +679,26 @@ public class CurrentMediaHandler {
             return; // read again when the renderer is created
         }
         glRenderer.setDisplayMode(readDisplayMode());
+        redrawCurrent();
+        // Center shows the picture 1:1: it may need more detail than Fill/Fit did.
+        redecodeCurrentImageIfNeeded();
+    }
+
+    /** Draws the current media again (new size or mode); during a fade the next frame does it. */
+    private void redrawCurrent() {
+        if (glRenderer == null) {
+            return;
+        }
         try {
             if (isVideoPlaying) {
                 if (glRenderer.hasVideoFrame()) {
                     glRenderer.drawVideo();
                 }
-            } else if (currentMedia != null && !isTransitionRunning()) {
+            } else if (currentMedia != null && !imageLoadPending && !isTransitionRunning()) {
                 glRenderer.drawImage();
             }
-            // During a fade the next animation frame already uses the new mode.
         } catch (Exception e) {
-            Log.e(TAG, "Error redrawing with new display mode", e);
+            Log.e(TAG, "Error redrawing current media", e);
         }
     }
 
@@ -644,32 +767,37 @@ public class CurrentMediaHandler {
         }
     }
 
+    /**
+     * The surface is going away: frees ExoPlayer, the video surfaces and GL (in that order,
+     * while the surface still exists) and drops pending work. Keeps the current item so
+     * {@link #restart} can show it again.
+     */
     public void stop() {
         Log.d(TAG, "stop() called");
         runnable = false;
         loadGeneration++;
         imageLoadPending = false;
         cancelImageTimer();
+        mainHandler.removeCallbacksAndMessages(null); // queued loads, timers and stale results
         if (transitionAnimator != null) {
             transitionAnimator.cancel();
             transitionAnimator = null;
         }
         if (exoPlayer != null) {
             try {
+                if (isVideoPlaying && currentMedia != null) {
+                    resumeVideoUri = currentMedia.getUri();
+                    resumeVideoPositionMs = Math.max(0, exoPlayer.getCurrentPosition());
+                }
                 Log.d(TAG, "Stopping and releasing ExoPlayer");
                 exoPlayer.stop();
                 exoPlayer.clearVideoSurface();
                 exoPlayer.release();
-                exoPlayer = null;
                 Log.d(TAG, "ExoPlayer released");
             } catch (Exception e) {
                 Log.e(TAG, "Error stopping ExoPlayer", e);
-                exoPlayer = null; // Force null even on error
             }
-        }
-        if (glRenderer != null) {
-            glRenderer.release();
-            glRenderer = null;
+            exoPlayer = null;
         }
         if (videoSurface != null) {
             videoSurface.release();
@@ -679,8 +807,26 @@ public class CurrentMediaHandler {
             videoSurfaceTexture.release();
             videoSurfaceTexture = null;
         }
-        currentMedia = null;
+        if (glRenderer != null) {
+            try {
+                glRenderer.release();
+            } catch (Exception e) {
+                Log.e(TAG, "Error releasing GL renderer", e);
+            }
+            glRenderer = null;
+        }
+        decodedUri = null;
+        decodedSample = 0;
         isVideoPlaying = false;
+    }
+
+    /** The engine is destroyed: stop() plus the executor, listeners and the current item. */
+    public void release() {
+        stop();
+        imageExecutor.shutdownNow();
+        nextMediaListeners.clear();
+        currentMedia = null;
+        resumeVideoUri = null;
     }
 
     public boolean isStarted() {
@@ -780,27 +926,23 @@ public class CurrentMediaHandler {
             }
             waitingForMedia = false;
 
-            MediaInfo media;
+            // Only the MIME type is read here; decoding runs on imageExecutor (prepareMedia)
+            // and the listeners are notified once the colors of the new item are known.
+            MediaInfo.MediaType type;
             try {
-                MediaInfo.MediaType type = MediaInfo.determineType(context, uri);
-                media = MediaLoader.loadMedia(uri, context, width, height, type);
+                type = MediaInfo.determineType(context, uri);
             } catch (Exception e) {
                 onMediaFailed("Cannot open media " + uri, e);
                 return false;
             }
-            if (media == null) {
-                onMediaFailed("Cannot open media " + uri, null);
-                return false;
-            }
+            String name = uri.getLastPathSegment();
+            MediaInfo media = new MediaInfo(uri, name != null ? name : "Unknown", 0, null, type);
 
             currentMedia = media;
             boolean isVideo = media.isVideo();
             Log.d(TAG, "Loading " + (isVideo ? "video" : "image") + ": " + uri);
 
-            notifyNextMediaListeners(media);
-
-            // Use unified prepareMedia for both types
-            mainHandler.post(() -> prepareMedia(uri, isVideo));
+            prepareMedia(uri, isVideo);
             return true;
         }
     }

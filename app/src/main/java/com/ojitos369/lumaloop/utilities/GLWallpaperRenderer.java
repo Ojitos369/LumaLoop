@@ -221,24 +221,46 @@ public class GLWallpaperRenderer {
     }
 
     public void setSurface(SurfaceHolder holder) {
-        if (eglSurface != null) {
-            egl.eglDestroySurface(eglDisplay, eglSurface);
-        }
-
-        if (eglContext == null) {
+        boolean newContext = eglContext == null;
+        if (newContext) {
             initEGL();
         }
+        createWindowSurface(holder);
+        if (newContext) {
+            // Programs and textures live in the context: build them once per context,
+            // so a surface re-created on resize keeps the current image.
+            initGL();
+        }
+    }
 
-        eglSurface = egl.eglCreateWindowSurface(eglDisplay, eglConfig, holder, null);
-        if (eglSurface == null || eglSurface == EGL10.EGL_NO_SURFACE) {
+    /**
+     * The surface changed size: re-creates the EGL window surface (like GLSurfaceView
+     * does) so the next draw uses the new size, keeping the context and its textures.
+     */
+    public void resizeSurface(SurfaceHolder holder) {
+        if (eglContext == null) {
+            setSurface(holder);
+            return;
+        }
+        createWindowSurface(holder);
+    }
+
+    private void createWindowSurface(SurfaceHolder holder) {
+        if (eglSurface != null) {
+            egl.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT);
+            egl.eglDestroySurface(eglDisplay, eglSurface);
+            eglSurface = null;
+        }
+
+        EGLSurface surface = egl.eglCreateWindowSurface(eglDisplay, eglConfig, holder, null);
+        if (surface == null || surface == EGL10.EGL_NO_SURFACE) {
             throw new RuntimeException("eglCreateWindowSurface failed");
         }
+        eglSurface = surface;
 
         if (!egl.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
             throw new RuntimeException("eglMakeCurrent failed");
         }
-
-        initGL();
     }
 
     private void initEGL() {
@@ -448,7 +470,15 @@ public class GLWallpaperRenderer {
         egl.eglSwapBuffers(eglDisplay, eglSurface);
     }
 
+    /**
+     * Frees the EGL surface and context (textures and programs go with the context).
+     * Must be called before the SurfaceHolder's surface is destroyed.
+     */
     public void release() {
+        if (egl == null || eglDisplay == null) {
+            return;
+        }
+        egl.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT);
         if (eglSurface != null) {
             egl.eglDestroySurface(eglDisplay, eglSurface);
             eglSurface = null;
@@ -457,10 +487,10 @@ public class GLWallpaperRenderer {
             egl.eglDestroyContext(eglDisplay, eglContext);
             eglContext = null;
         }
-        if (eglDisplay != null) {
-            egl.eglTerminate(eglDisplay);
-            eglDisplay = null;
-        }
+        egl.eglTerminate(eglDisplay);
+        eglDisplay = null;
+        videoFrameAvailable = false;
+        imageW = imageH = nextImageW = nextImageH = 0;
     }
 
     private int createProgram(String vertexSource, String fragmentSource) {

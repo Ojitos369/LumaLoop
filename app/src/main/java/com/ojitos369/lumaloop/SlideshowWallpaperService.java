@@ -199,37 +199,37 @@ public class SlideshowWallpaperService extends WallpaperService {
             super.onSurfaceCreated(holder);
             Log.d(TAG, "onSurfaceCreated");
             surfaceReady = true;
-            if (currentMediaHandler != null) {
-                currentMediaHandler.updateSurface(holder);
-            }
-            if (isVisible() && currentMediaHandler != null) {
-                currentMediaHandler.resume(getApplicationContext());
-            }
+            // The size is not known yet: onSurfaceChanged (always next) starts the handler,
+            // or restarts it if onSurfaceDestroyed stopped it, and shows the current item.
         }
 
         @Override
         public void onSurfaceDestroyed(SurfaceHolder holder) {
-            super.onSurfaceDestroyed(holder);
             Log.d(TAG, "onSurfaceDestroyed");
             surfaceReady = false;
+            // Free GL / ExoPlayer while the surface still exists (before super returns).
             if (currentMediaHandler != null)
                 currentMediaHandler.stop();
+            super.onSurfaceDestroyed(holder);
         }
 
         @Override
         public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             super.onSurfaceChanged(holder, format, width, height);
+            Log.d(TAG, "onSurfaceChanged: " + width + "x" + height);
             this.width = width;
             this.height = height;
             if (currentMediaHandler == null) {
                 currentMediaHandler = new CurrentMediaHandler(manager, width, height, getApplicationContext(),
-                        getSurfaceHolder());
+                        holder);
                 currentMediaHandler.addNextMediaListener(this::displayCurrentMedia);
                 currentMediaHandler.updateAfter(getApplicationContext(), 0);
+            } else if (!currentMediaHandler.isStarted()) {
+                // Surface re-created on the same engine after onSurfaceDestroyed.
+                currentMediaHandler.restart(holder, width, height, isVisible());
             } else {
-                currentMediaHandler.updateSurface(holder);
-                currentMediaHandler.setDimensions(width, height, getApplicationContext());
-                displayCurrentMedia(currentMediaHandler.getCurrentMedia());
+                // Rotation / resize: redraw the current item, do not advance.
+                currentMediaHandler.onSurfaceResized(holder, width, height);
             }
         }
 
@@ -245,10 +245,11 @@ public class SlideshowWallpaperService extends WallpaperService {
             }
         }
 
+        /** A new item is on screen and its small color bitmap is ready. */
         private void displayCurrentMedia(MediaInfo media) {
-            // ExoPlayer handles all rendering, so this method is now just a placeholder
-            // or can be removed if no other UI updates are needed.
-            // Keeping it empty for now to satisfy the listener interface if needed.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                notifyColorsChanged();
+            }
         }
 
         @RequiresApi(api = Build.VERSION_CODES.O_MR1)
@@ -323,8 +324,10 @@ public class SlideshowWallpaperService extends WallpaperService {
             // Unregister listener
             sharedPrefs.unregisterOnSharedPreferenceChangeListener(this);
             handler.removeCallbacks(mediaListChanged);
-            if (currentMediaHandler != null)
-                currentMediaHandler.stop();
+            if (currentMediaHandler != null) {
+                currentMediaHandler.release();
+                currentMediaHandler = null;
+            }
         }
 
         @Override
