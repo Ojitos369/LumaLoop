@@ -377,11 +377,12 @@ public class SharedPreferencesManager {
         editor.apply();
     }
 
-    public int getSecondsBetweenImages() throws NumberFormatException {
-        String secondsString = preferences.getString(PREFERENCE_KEY_SECONDS_BETWEEN, "15");
-        int result = Integer.parseInt(secondsString);
-
-        return result;
+    public int getSecondsBetweenImages() {
+        try {
+            return Integer.parseInt(preferences.getString(PREFERENCE_KEY_SECONDS_BETWEEN, "15"));
+        } catch (NumberFormatException | ClassCastException e) {
+            return 15;
+        }
     }
 
     public void setSecondsBetweenImages(int value) {
@@ -392,8 +393,11 @@ public class SharedPreferencesManager {
 
     public TooWideImagesRule getTooWideImagesRule(Resources r) {
         String value = preferences.getString(PREFERENCE_KEY_TOO_WIDE_IMAGES_RULE,
-                TooWideImagesRule.SCALE_DOWN.getValue(r));
-        return TooWideImagesRule.forValue(value, r);
+                "scale_up");
+        // Legacy scroll values and any unknown/corrupt value use Fill.
+        return "scale_down".equals(value)
+                ? TooWideImagesRule.SCALE_DOWN
+                : TooWideImagesRule.SCALE_UP;
     }
 
     public boolean getAntiAlias() {
@@ -519,6 +523,13 @@ public class SharedPreferencesManager {
             newHidden.remove(tag);
             setHiddenTags(newHidden);
         }
+
+        java.util.Set<String> ignored = getIgnoredFilterTags();
+        if (ignored.contains(tag)) {
+            java.util.Set<String> newIgnored = new java.util.HashSet<>(ignored);
+            newIgnored.remove(tag);
+            setIgnoredFilterTags(newIgnored);
+        }
     }
 
     public void renameTag(String oldName, String newName) {
@@ -558,6 +569,14 @@ public class SharedPreferencesManager {
             newHidden.remove(oldName);
             newHidden.add(newName);
             setHiddenTags(newHidden);
+        }
+
+        java.util.Set<String> ignored = getIgnoredFilterTags();
+        if (ignored.contains(oldName)) {
+            java.util.Set<String> newIgnored = new java.util.HashSet<>(ignored);
+            newIgnored.remove(oldName);
+            newIgnored.add(newName);
+            setIgnoredFilterTags(newIgnored);
         }
     }
 
@@ -732,9 +751,12 @@ public class SharedPreferencesManager {
                 }
 
                 if (targets != null) {
-                    for (Uri uri : targets) {
-                        for (String tag : entry.getValue()) {
-                            addTag(uri, tag);
+                    Object rawTags = entry.getValue();
+                    if (rawTags instanceof List<?>) {
+                        for (Uri uri : targets) {
+                            for (Object rawTag : (List<?>) rawTags) {
+                                if (rawTag instanceof String) addTag(uri, (String) rawTag);
+                            }
                         }
                     }
                 }
@@ -746,7 +768,7 @@ public class SharedPreferencesManager {
         if (data.hiddenTags != null) setHiddenTags(data.hiddenTags);
         if (data.ignoredFilterTags != null) setIgnoredFilterTags(data.ignoredFilterTags);
         if (data.tagFilterMode != null) setTagFilterMode(TagFilterMode.fromValue(data.tagFilterMode));
-        setAutoTagEnabled(data.autoTagEnabled);
+        if (data.autoTagEnabled != null) setAutoTagEnabled(data.autoTagEnabled);
     }
 
     private String getDisplayName(android.content.Context context, Uri uri) {

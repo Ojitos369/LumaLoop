@@ -18,8 +18,9 @@ object TagBackupHelper {
     fun exportTags(context: Context, uri: Uri, data: TagExportData): Boolean {
         return try {
             val json = gson.toJson(data)
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                OutputStreamWriter(outputStream).use { writer ->
+            val outputStream = context.contentResolver.openOutputStream(uri) ?: return false
+            outputStream.use {
+                OutputStreamWriter(it).use { writer ->
                     writer.write(json)
                 }
             }

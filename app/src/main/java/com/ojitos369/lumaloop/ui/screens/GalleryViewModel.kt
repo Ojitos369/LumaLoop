@@ -235,9 +235,12 @@ class GalleryViewModel(
                         context.contentResolver.openInputStream(uri)?.use { 
                             MediaItem(uri = uri, isVideo = isVideoUri(uri), name = uri.lastPathSegment ?: "Unknown", lastModified = 0L)
                         }
-                    } catch (e: Exception) {
-                        Log.w("GalleryViewModel", "Invalid URI, removing: $uri")
+                    } catch (e: java.io.FileNotFoundException) {
+                        Log.w("GalleryViewModel", "Missing URI, removing: $uri", e)
                         preferencesManager.removeUri(uri)
+                        null
+                    } catch (e: Exception) {
+                        Log.w("GalleryViewModel", "Unable to access URI, keeping saved entry: $uri", e)
                         null
                     }
                 }
