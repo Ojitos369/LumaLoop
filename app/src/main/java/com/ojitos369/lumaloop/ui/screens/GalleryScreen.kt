@@ -72,6 +72,7 @@ fun GalleryScreen(
         albumName: String = "LumaLoop",
         isWatch: Boolean = false,
         onGestureLockChanged: (Boolean) -> Unit = {},
+        onSearchBarExpandedChange: (Boolean) -> Unit = {},
         viewModel: GalleryViewModel =
                 viewModel(
                         key = if (isWatch) "watch_gallery" else "phone_gallery",
@@ -360,6 +361,8 @@ fun GalleryScreen(
     }
     // Al salir de la pantalla no se debe dejar el bloqueo activo
     DisposableEffect(Unit) { onDispose { onGestureLockChanged(false) } }
+    LaunchedEffect(barExpanded, selecting) { onSearchBarExpandedChange(barExpanded && !selecting) }
+    DisposableEffect(Unit) { onDispose { onSearchBarExpandedChange(false) } }
 
     LaunchedEffect(selecting) { if (selecting) { barExpanded = false; focusManager.clearFocus() } }
     BackHandler(enabled = editorTarget == null && viewerUri == null && (selecting || barExpanded)) {
@@ -474,6 +477,24 @@ fun GalleryScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 selection = { BotlerySelectionActionBar(actions = selectionActions) },
                 content = {
+                  androidx.compose.foundation.layout.Column(
+                          horizontalAlignment = Alignment.CenterHorizontally
+                  ) {
+                    // Con la barra expandida, los indicadores de página van justo encima del input
+                    val pages = com.ojitos369.lumaloop.ui.components.LocalPageIndicator.current
+                    androidx.compose.animation.AnimatedVisibility(
+                            visible = barExpanded && pages != null && pages.count > 1,
+                            enter = androidx.compose.animation.fadeIn(),
+                            exit = androidx.compose.animation.fadeOut(),
+                    ) {
+                        if (pages != null) {
+                            com.ojitos369.lumaloop.ui.components.PageIndicatorDots(
+                                    count = pages.count,
+                                    current = pages.current,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+                    }
                     BotleryCollapsibleBar(
                             expanded = barExpanded,
                             onExpand = { barExpanded = true },
@@ -493,6 +514,7 @@ fun GalleryScreen(
                             },
                             onSubmit = { barExpanded = false; focusManager.clearFocus() },
                     )
+                  }
                 }
         )
 

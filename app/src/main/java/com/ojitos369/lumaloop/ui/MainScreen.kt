@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.ojitos369.lumaloop.ui.theme.BotleryMetrics
+import com.ojitos369.lumaloop.ui.components.LocalPageIndicator
+import com.ojitos369.lumaloop.ui.components.PageIndicatorDots
+import com.ojitos369.lumaloop.ui.components.PageIndicatorState
 import com.ojitos369.lumaloop.ui.navigation.NavigationDestination
 import com.ojitos369.lumaloop.ui.screens.GalleryScreen
 import com.ojitos369.lumaloop.ui.screens.PreviewScreen
@@ -47,14 +51,16 @@ import kotlinx.coroutines.launch
 fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
     val items = listOfNotNull(
         NavigationDestination.Gallery,
-        NavigationDestination.Tags,
         NavigationDestination.Preview,
+        NavigationDestination.Tags,
         NavigationDestination.Watch.takeIf { WatchRepo.isEnabled(activity) },
         NavigationDestination.Settings
     )
     val pagerState = rememberPagerState(initialPage = 0) { items.size }
     var pagerLocked by remember { mutableStateOf(false) }
     var showPageIndicator by remember { mutableStateOf(false) }
+    // Páginas cuya barra "Buscar o filtrar" está expandida: ahí los puntos van abajo
+    var expandedBarPages by remember { mutableStateOf(emptySet<Int>()) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(pagerState.currentPage) {
@@ -72,6 +78,9 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
     Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalPageIndicator provides PageIndicatorState(items.size, pagerState.currentPage)
+        ) {
         HorizontalPager(
             state = pagerState,
             beyondBoundsPageCount = 1,
@@ -83,7 +92,10 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
                 NavigationDestination.Gallery -> GalleryScreen(
                     sharedUris = sharedUris,
                     activity = activity,
-                    onGestureLockChanged = { pagerLocked = it }
+                    onGestureLockChanged = { pagerLocked = it },
+                    onSearchBarExpandedChange = { expanded ->
+                        expandedBarPages = if (expanded) expandedBarPages + page else expandedBarPages - page
+                    }
                 )
                 NavigationDestination.Tags -> TagCatalogScreen()
                 NavigationDestination.Preview -> PreviewScreen()
@@ -91,35 +103,23 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
                     activity = activity,
                     albumName = MediaStoreHelper.WATCH_ALBUM_NAME,
                     isWatch = true,
-                    onGestureLockChanged = { pagerLocked = it }
+                    onGestureLockChanged = { pagerLocked = it },
+                    onSearchBarExpandedChange = { expanded ->
+                        expandedBarPages = if (expanded) expandedBarPages + page else expandedBarPages - page
+                    }
                 )
                 NavigationDestination.Settings -> SettingsScreen()
             }
         }
+        }
 
         AnimatedVisibility(
-            visible = showPageIndicator,
+            visible = showPageIndicator && pagerState.currentPage !in expandedBarPages,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.indices.forEach { index ->
-                    Box(
-                        Modifier
-                            .size(if (index == pagerState.currentPage) 7.dp else 5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (index == pagerState.currentPage) 0.72f else 0.28f
-                                )
-                            )
-                    )
-                }
-            }
+            PageIndicatorDots(count = items.size, current = pagerState.currentPage)
         }
     }
     }
