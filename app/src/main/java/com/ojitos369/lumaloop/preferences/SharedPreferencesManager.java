@@ -733,7 +733,7 @@ public class SharedPreferencesManager {
             }
         } else if (data.mappings != null) {
             for (java.util.Map.Entry<String, List<String>> entry : data.mappings.entrySet()) {
-                TagBackupMatcher.Match match = TagBackupMatcher.match(null, entry.getKey(), null, candidates);
+                TagBackupMatcher.Match match = TagBackupMatcher.matchLegacyKey(entry.getKey(), candidates);
                 if (match.ambiguous) { ambiguous++; continue; }
                 Uri target = match.uri == null ? null : uriMap.get(match.uri);
                 if (target == null) { notFound++; continue; }

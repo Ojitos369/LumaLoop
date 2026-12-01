@@ -33,4 +33,22 @@ public final class TagBackupMatcher {
         if (matches.size() == 1) return new Match(matches.get(0).uri, false);
         return new Match(null, matches.size() > 1);
     }
+
+    /**
+     * Respaldos viejos: la clave de {@code mappings} puede ser un nombre o un URI completo.
+     * Con URI se intenta el URI exacto y luego el nombre extraído del último segmento.
+     */
+    public static Match matchLegacyKey(String key, List<Candidate> candidates) {
+        if (key == null) return new Match(null, false);
+        if (!key.contains("://")) return match(null, key, null, candidates);
+        Match exact = match(key, null, null, candidates);
+        if (exact.uri != null) return exact;
+        String decoded = key;
+        try {
+            decoded = java.net.URLDecoder.decode(key.replace("+", "%2B"), "UTF-8");
+        } catch (Exception ignored) { }
+        int slash = decoded.lastIndexOf('/');
+        String name = slash >= 0 ? decoded.substring(slash + 1) : decoded;
+        return name.isEmpty() ? new Match(null, false) : match(null, name, null, candidates);
+    }
 }

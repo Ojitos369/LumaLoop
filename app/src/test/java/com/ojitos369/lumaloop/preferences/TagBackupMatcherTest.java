@@ -29,4 +29,12 @@ public class TagBackupMatcherTest {
     @Test public void sizeDisambiguatesFallback() {
         assertEquals("content://a/2", TagBackupMatcher.match(null, "same.jpg", 20L, files).uri);
     }
+    @Test public void legacyUriKeyMatchesExactUri() {
+        assertEquals("content://a/1", TagBackupMatcher.matchLegacyKey("content://a/1", files).uri);
+    }
+    @Test public void legacyUriKeyFallsBackToEncodedUniqueName() {
+        assertEquals("content://a/3",
+                TagBackupMatcher.matchLegacyKey("content://old/tree/primary%3APictures%2Funique.jpg", files).uri);
+        assertTrue(TagBackupMatcher.matchLegacyKey("content://old/x/same.jpg", files).ambiguous);
+    }
 }
