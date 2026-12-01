@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLUtils;
+import android.opengl.Matrix;
 import android.util.Log;
 import android.view.SurfaceHolder;
 
@@ -24,6 +25,12 @@ public class GLWallpaperRenderer {
     private static final int EGL_CONTEXT_CLIENT_VERSION = 0x3098;
     private static final int EGL_OPENGL_ES2_BIT = 4;
 
+    /** Display modes, from the preference too_wide_images_rule. */
+    public static final int MODE_FIT = 0;      // scale_down: whole content visible, black bars
+    public static final int MODE_FILL = 1;     // scale_up: fills the screen, crops the edges (default)
+    public static final int MODE_STRETCH = 2;  // stretch: deforms to fill
+    public static final int MODE_CENTER = 3;   // center: original size, centered, cropped if bigger
+
     private EGL10 egl;
     private EGLDisplay eglDisplay;
     private EGLContext eglContext;
@@ -38,6 +45,20 @@ public class GLWallpaperRenderer {
 
     private FloatBuffer vertexBuffer;
     private FloatBuffer textureBuffer;
+    private FloatBuffer videoTexBuffer;
+
+    private int displayMode = MODE_FILL;
+
+    // Logical (original) size of the content of each image texture; drives the
+    // aspect and Center math. The uploaded bitmap itself may be downsampled.
+    private int imageW = 0, imageH = 0;
+    private int nextImageW = 0, nextImageH = 0;
+    private int videoW = 0, videoH = 0;
+    private final float[] videoSTMatrix = new float[16];
+    private boolean videoFrameAvailable = false;
+
+    private final int[] surfaceSize = new int[2];
+    private final float[] scaleTmp = new float[2];
 
     private static final float[] VERTICES = {
             -1.0f, -1.0f,
@@ -46,6 +67,7 @@ public class GLWallpaperRenderer {
             1.0f, 1.0f
     };
 
+    // Bitmap textures: row 0 is the top of the image, so t is flipped against the screen.
     private static final float[] TEX_COORDS = {
             0.0f, 1.0f,
             1.0f, 1.0f,
@@ -53,12 +75,26 @@ public class GLWallpaperRenderer {
             1.0f, 0.0f
     };
 
-    private static final String VERTEX_SHADER = "attribute vec4 aPosition;\n" +
+    // SurfaceTexture: standard coords; orientation comes from its transform matrix.
+    private static final float[] VIDEO_TEX_COORDS = {
+            0.0f, 0.0f,
+            1.0f, 0.0f,
+            0.0f, 1.0f,
+            1.0f, 1.0f
+    };
+
+    // uScale / uScaleNext map screen coords to content coords around the center:
+    // content = (screen - 0.5) * scale + 0.5. Content outside [0,1] is drawn black.
+    private static final String VERTEX_SHADER_IMAGE = "attribute vec4 aPosition;\n" +
             "attribute vec2 aTexCoord;\n" +
+            "uniform vec2 uScale;\n" +
+            "uniform vec2 uScaleNext;\n" +
             "varying vec2 vTexCoord;\n" +
+            "varying vec2 vTexCoordNext;\n" +
             "void main() {\n" +
             "  gl_Position = aPosition;\n" +
-            "  vTexCoord = aTexCoord;\n" +
+            "  vTexCoord = (aTexCoord - 0.5) * uScale + 0.5;\n" +
+            "  vTexCoordNext = (aTexCoord - 0.5) * uScaleNext + 0.5;\n" +
             "}\n";
 
     private static final String FRAGMENT_SHADER_IMAGE = "precision mediump float;\n" +
@@ -66,18 +102,37 @@ public class GLWallpaperRenderer {
             "uniform sampler2D uTextureNext;\n" +
             "uniform float uMix;\n" +
             "varying vec2 vTexCoord;\n" +
+            "varying vec2 vTexCoordNext;\n" +
+            "float inside(vec2 c) {\n" +
+            "  vec2 s = step(vec2(0.0), c) * step(c, vec2(1.0));\n" +
+            "  return s.x * s.y;\n" +
+            "}\n" +
             "void main() {\n" +
-            "  vec4 color1 = texture2D(uTexture, vTexCoord);\n" +
-            "  vec4 color2 = texture2D(uTextureNext, vTexCoord);\n" +
+            "  vec4 color1 = vec4(texture2D(uTexture, vTexCoord).rgb * inside(vTexCoord), 1.0);\n" +
+            "  vec4 color2 = vec4(texture2D(uTextureNext, vTexCoordNext).rgb * inside(vTexCoordNext), 1.0);\n" +
             "  gl_FragColor = mix(color1, color2, uMix);\n" +
+            "}\n";
+
+    private static final String VERTEX_SHADER_VIDEO = "attribute vec4 aPosition;\n" +
+            "attribute vec2 aTexCoord;\n" +
+            "uniform vec2 uScale;\n" +
+            "uniform mat4 uSTMatrix;\n" +
+            "varying vec2 vContent;\n" +
+            "varying vec2 vTexCoord;\n" +
+            "void main() {\n" +
+            "  gl_Position = aPosition;\n" +
+            "  vContent = (aTexCoord - 0.5) * uScale + 0.5;\n" +
+            "  vTexCoord = (uSTMatrix * vec4(vContent, 0.0, 1.0)).xy;\n" +
             "}\n";
 
     private static final String FRAGMENT_SHADER_VIDEO = "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float;\n" +
             "uniform samplerExternalOES uTexture;\n" +
+            "varying vec2 vContent;\n" +
             "varying vec2 vTexCoord;\n" +
             "void main() {\n" +
-            "  gl_FragColor = texture2D(uTexture, vTexCoord);\n" +
+            "  vec2 s = step(vec2(0.0), vContent) * step(vContent, vec2(1.0));\n" +
+            "  gl_FragColor = vec4(texture2D(uTexture, vTexCoord).rgb * (s.x * s.y), 1.0);\n" +
             "}\n";
 
     public GLWallpaperRenderer(Context context) {
@@ -88,6 +143,81 @@ public class GLWallpaperRenderer {
         textureBuffer = ByteBuffer.allocateDirect(TEX_COORDS.length * 4)
                 .order(ByteOrder.nativeOrder()).asFloatBuffer();
         textureBuffer.put(TEX_COORDS).position(0);
+
+        videoTexBuffer = ByteBuffer.allocateDirect(VIDEO_TEX_COORDS.length * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer();
+        videoTexBuffer.put(VIDEO_TEX_COORDS).position(0);
+
+        Matrix.setIdentityM(videoSTMatrix, 0);
+    }
+
+    /**
+     * Maps a too_wide_images_rule preference value to a display mode.
+     * scroll_forward / scroll_backward are legacy values treated as Fill;
+     * absent or unknown values are Fill too.
+     */
+    public static int displayModeFromPreference(String value) {
+        if ("scale_down".equals(value)) return MODE_FIT;
+        if ("stretch".equals(value)) return MODE_STRETCH;
+        if ("center".equals(value)) return MODE_CENTER;
+        return MODE_FILL;
+    }
+
+    public void setDisplayMode(int mode) {
+        displayMode = mode;
+    }
+
+    public int getDisplayMode() {
+        return displayMode;
+    }
+
+    /**
+     * Scale from screen coords to content coords for a content of the given size.
+     * Package-visible and static so it can be reasoned about / tested in isolation.
+     */
+    static void computeScale(int mode, int contentW, int contentH, int surfaceW, int surfaceH, float[] out) {
+        out[0] = 1f;
+        out[1] = 1f;
+        if (contentW <= 0 || contentH <= 0 || surfaceW <= 0 || surfaceH <= 0) {
+            return; // Unknown size: cover the whole surface
+        }
+        float contentAspect = (float) contentW / contentH;
+        float surfaceAspect = (float) surfaceW / surfaceH;
+        switch (mode) {
+            case MODE_STRETCH:
+                break;
+            case MODE_CENTER:
+                // 1 content pixel = 1 screen pixel; content bigger than the screen is cropped
+                out[0] = (float) surfaceW / contentW;
+                out[1] = (float) surfaceH / contentH;
+                break;
+            case MODE_FIT:
+                if (contentAspect > surfaceAspect) {
+                    out[1] = contentAspect / surfaceAspect; // black bars top and bottom
+                } else {
+                    out[0] = surfaceAspect / contentAspect; // black bars left and right
+                }
+                break;
+            case MODE_FILL:
+            default:
+                if (contentAspect > surfaceAspect) {
+                    out[0] = surfaceAspect / contentAspect; // crop left and right
+                } else {
+                    out[1] = contentAspect / surfaceAspect; // crop top and bottom
+                }
+                break;
+        }
+    }
+
+    /** Reads the current EGL surface size and sets the viewport to it. */
+    private boolean updateViewport() {
+        int[] value = new int[1];
+        if (!egl.eglQuerySurface(eglDisplay, eglSurface, EGL10.EGL_WIDTH, value)) return false;
+        surfaceSize[0] = value[0];
+        if (!egl.eglQuerySurface(eglDisplay, eglSurface, EGL10.EGL_HEIGHT, value)) return false;
+        surfaceSize[1] = value[0];
+        GLES20.glViewport(0, 0, surfaceSize[0], surfaceSize[1]);
+        return true;
     }
 
     public void setSurface(SurfaceHolder holder) {
@@ -145,8 +275,8 @@ public class GLWallpaperRenderer {
     }
 
     private void initGL() {
-        programImage = createProgram(VERTEX_SHADER, FRAGMENT_SHADER_IMAGE);
-        programVideo = createProgram(VERTEX_SHADER, FRAGMENT_SHADER_VIDEO);
+        programImage = createProgram(VERTEX_SHADER_IMAGE, FRAGMENT_SHADER_IMAGE);
+        programVideo = createProgram(VERTEX_SHADER_VIDEO, FRAGMENT_SHADER_VIDEO);
 
         int[] textures = new int[3];
         GLES20.glGenTextures(3, textures, 0);
@@ -178,28 +308,70 @@ public class GLWallpaperRenderer {
         return textureIdVideo;
     }
 
-    public void uploadImage(Bitmap bitmap) {
+    /**
+     * Uploads the current image. {@code logicalW/H} is the original size of the
+     * picture (the bitmap may be downsampled); 0 means "use the bitmap size".
+     */
+    public void uploadImage(Bitmap bitmap, int logicalW, int logicalH) {
         if (bitmap == null || bitmap.isRecycled())
             return;
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureIdImage);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+        imageW = logicalW > 0 ? logicalW : bitmap.getWidth();
+        imageH = logicalH > 0 ? logicalH : bitmap.getHeight();
     }
 
-    public void uploadNextImage(Bitmap bitmap) {
+    public void uploadNextImage(Bitmap bitmap, int logicalW, int logicalH) {
         if (bitmap == null || bitmap.isRecycled())
             return;
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureIdImageNext);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+        nextImageW = logicalW > 0 ? logicalW : bitmap.getWidth();
+        nextImageH = logicalH > 0 ? logicalH : bitmap.getHeight();
     }
-    
+
     public void swapTextures() {
         int temp = textureIdImage;
         textureIdImage = textureIdImageNext;
         textureIdImageNext = temp;
+        temp = imageW;
+        imageW = nextImageW;
+        nextImageW = temp;
+        temp = imageH;
+        imageH = nextImageH;
+        nextImageH = temp;
+    }
+
+    /** Display size of the video (rotation and pixel aspect already applied). */
+    public void setVideoSize(int width, int height) {
+        videoW = width;
+        videoH = height;
+    }
+
+    /** Transform matrix of the SurfaceTexture, read right after updateTexImage(). */
+    public void setVideoTransform(float[] matrix) {
+        if (matrix != null && matrix.length >= 16) {
+            System.arraycopy(matrix, 0, videoSTMatrix, 0, 16);
+            videoFrameAvailable = true;
+        }
+    }
+
+    /** Forget the previous video (size and frame) before a new one starts. */
+    public void resetVideo() {
+        videoW = 0;
+        videoH = 0;
+        videoFrameAvailable = false;
+        Matrix.setIdentityM(videoSTMatrix, 0);
+    }
+
+    public boolean hasVideoFrame() {
+        return videoFrameAvailable;
     }
 
     public void drawVideo() {
         if (eglSurface == null)
+            return;
+        if (!updateViewport())
             return;
 
         GLES20.glUseProgram(programVideo);
@@ -210,7 +382,12 @@ public class GLWallpaperRenderer {
 
         int texCoordHandle = GLES20.glGetAttribLocation(programVideo, "aTexCoord");
         GLES20.glEnableVertexAttribArray(texCoordHandle);
-        GLES20.glVertexAttribPointer(texCoordHandle, 2, GLES20.GL_FLOAT, false, 0, textureBuffer);
+        GLES20.glVertexAttribPointer(texCoordHandle, 2, GLES20.GL_FLOAT, false, 0, videoTexBuffer);
+
+        computeScale(displayMode, videoW, videoH, surfaceSize[0], surfaceSize[1], scaleTmp);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(programVideo, "uScale"), scaleTmp[0], scaleTmp[1]);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(programVideo, "uSTMatrix"), 1, false,
+                videoSTMatrix, 0);
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureIdVideo);
@@ -235,6 +412,8 @@ public class GLWallpaperRenderer {
     private void drawImageInternal(float mix) {
         if (eglSurface == null)
             return;
+        if (!updateViewport())
+            return;
 
         GLES20.glUseProgram(programImage);
 
@@ -255,6 +434,11 @@ public class GLWallpaperRenderer {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(programImage, "uTextureNext"), 1);
 
         GLES20.glUniform1f(GLES20.glGetUniformLocation(programImage, "uMix"), mix);
+
+        computeScale(displayMode, imageW, imageH, surfaceSize[0], surfaceSize[1], scaleTmp);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(programImage, "uScale"), scaleTmp[0], scaleTmp[1]);
+        computeScale(displayMode, nextImageW, nextImageH, surfaceSize[0], surfaceSize[1], scaleTmp);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(programImage, "uScaleNext"), scaleTmp[0], scaleTmp[1]);
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
@@ -286,6 +470,11 @@ public class GLWallpaperRenderer {
         GLES20.glAttachShader(program, vertexShader);
         GLES20.glAttachShader(program, fragmentShader);
         GLES20.glLinkProgram(program);
+        int[] linked = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0);
+        if (linked[0] == 0) {
+            Log.e(TAG, "Program link failed: " + GLES20.glGetProgramInfoLog(program));
+        }
         return program;
     }
 
@@ -293,6 +482,11 @@ public class GLWallpaperRenderer {
         int shader = GLES20.glCreateShader(type);
         GLES20.glShaderSource(shader, source);
         GLES20.glCompileShader(shader);
+        int[] compiled = new int[1];
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0);
+        if (compiled[0] == 0) {
+            Log.e(TAG, "Shader compile failed: " + GLES20.glGetShaderInfoLog(shader));
+        }
         return shader;
     }
 }

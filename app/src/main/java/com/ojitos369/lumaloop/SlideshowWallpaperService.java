@@ -105,6 +105,14 @@ public class SlideshowWallpaperService extends WallpaperService {
         }
 
         @Override
+        public void onCreate(SurfaceHolder surfaceHolder) {
+            super.onCreate(surfaceHolder);
+            // Touch events are off by default for wallpapers: without this, swipe to
+            // change, double tap (play/pause) and the two-finger mute gesture never arrive.
+            setTouchEventsEnabled(true);
+        }
+
+        @Override
         public void onTouchEvent(MotionEvent event) {
             super.onTouchEvent(event);
 
@@ -255,41 +263,55 @@ public class SlideshowWallpaperService extends WallpaperService {
             return super.onComputeColors();
         }
 
+        /** Debounced: bulk tag edits fire many preference changes in a row. */
+        private final Runnable mediaListChanged = () -> {
+            try {
+                if (currentMediaHandler != null) {
+                    currentMediaHandler.onMediaListChanged();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error applying media list change", e);
+            }
+        };
+
+        private boolean isMediaListKey(String key) {
+            return "pick_images".equals(key)
+                    || "active_tags".equals(key)
+                    || "hidden_tags".equals(key)
+                    || "tag_filter_mode".equals(key)
+                    || "ignored_filter_tags".equals(key)
+                    // per-item tags: may move the current item in or out of the filter
+                    || key.startsWith("tags_");
+        }
+
         @Override
         public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+            if (key == null) {
+                return; // prefs cleared (API 30+); nothing specific to apply
+            }
             Log.d(TAG, "Preference changed: " + key);
+            if (currentMediaHandler == null) {
+                return; // everything is read when the handler starts
+            }
             try {
-                // Handle media list changes - force reload
-                if ("pick_images".equals(key)) {
-                    Log.d(TAG, "Media list changed, forcing reload");
-                    if (currentMediaHandler != null && surfaceReady && isVisible()) {
-                        handler.postDelayed(() -> {
-                            try {
-                                if (currentMediaHandler != null) {
-                                    currentMediaHandler.forceNextMedia(getApplicationContext());
-                                }
-                            } catch (Exception e) {
-                                Log.e(TAG, "Error forcing next media", e);
-                            }
-                        }, 300);
-                    }
+                if (isMediaListKey(key)) {
+                    // Keeps the current item if it still passes the filter, advances if
+                    // it was excluded, and retries if the list was empty before.
+                    handler.removeCallbacks(mediaListChanged);
+                    handler.postDelayed(mediaListChanged, 300);
+                } else if ("seconds".equals(key)) {
+                    // Only the countdown of the current image changes; nothing is skipped.
+                    currentMediaHandler.onIntervalChanged();
+                } else if ("ordering".equals(key)) {
+                    // Read on every advance: applies from the next item, no interruption.
+                    Log.d(TAG, "Ordering changed: applies from the next item");
+                } else if ("too_wide_images_rule".equals(key)) {
+                    // Redraw the current media with the new display mode, without advancing.
+                    currentMediaHandler.applyDisplayMode();
+                } else if ("mute_videos".equals(key)) {
+                    currentMediaHandler.applyMute(manager.getMuteVideos());
                 }
-                // Handle ordering or interval changes - advance to apply
-                else if ("ordering".equals(key) || "seconds".equals(key) ||
-                        "too_wide_images_rule".equals(key) || "active_tags".equals(key)) {
-                    Log.d(TAG, "Settings or tags changed, forcing reload");
-                    if (currentMediaHandler != null && surfaceReady && isVisible()) {
-                        handler.postDelayed(() -> {
-                            try {
-                                if (currentMediaHandler != null) {
-                                    currentMediaHandler.forceNextMedia(getApplicationContext());
-                                }
-                            } catch (Exception e) {
-                                Log.e(TAG, "Error forcing next media", e);
-                            }
-                        }, 300);
-                    }
-                }
+                // transition_duration and swipe are read each time they are used.
             } catch (Exception e) {
                 Log.e(TAG, "Error handling preference change", e);
             }
@@ -300,6 +322,7 @@ public class SlideshowWallpaperService extends WallpaperService {
             super.onDestroy();
             // Unregister listener
             sharedPrefs.unregisterOnSharedPreferenceChangeListener(this);
+            handler.removeCallbacks(mediaListChanged);
             if (currentMediaHandler != null)
                 currentMediaHandler.stop();
         }

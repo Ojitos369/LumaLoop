@@ -23,6 +23,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,7 +38,16 @@ public class MediaLoader {
         Bitmap bitmap = null;
 
         if (type == MediaInfo.MediaType.IMAGE) {
-            bitmap = loadBitmap(uri, context, targetWidth, targetHeight);
+            try {
+                bitmap = loadBitmap(uri, context, targetWidth, targetHeight);
+            } catch (IOException e) {
+                throw e;
+            } catch (Exception e) {
+                // SecurityException (permission revoked / foreign URI), IllegalArgumentException,
+                // OutOfMemoryError is not caught here on purpose. Report as a load failure.
+                Log.e(TAG, "Cannot read image " + uri, e);
+                throw new IOException("Cannot read image " + uri, e);
+            }
         } else if (type == MediaInfo.MediaType.VIDEO) {
             // For videos, we'll get a thumbnail
             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
@@ -48,7 +58,8 @@ public class MediaLoader {
                     bitmap = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                // Thumbnail is optional (only used for wallpaper colors); playback decides.
+                Log.w(TAG, "Cannot read video thumbnail " + uri, e);
             } finally {
                 try {
                     retriever.release();
