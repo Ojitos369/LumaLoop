@@ -10,7 +10,6 @@ import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
 import java.util.Locale
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -90,11 +89,8 @@ class ColorGalaxyCalibTest {
     }
 
     private fun cargarPngArgb(file: File): Triple<Int, Int, IntArray> {
-        val img = ImageIO.read(file)
-        val w = img.width
-        val h = img.height
-        val px = img.getRGB(0, 0, w, h, null, 0, w)
-        return Triple(w, h, px)
+        // javax.imageio no está en el classpath de pruebas de Android; esta calibración solo corre con capturas locales.
+        throw UnsupportedOperationException("sin ImageIO: ${file.name}")
     }
 
     private fun medianaParcheCentro8x8(px: IntArray, w: Int, patchIdx: Int, chShift: Int): Double {
