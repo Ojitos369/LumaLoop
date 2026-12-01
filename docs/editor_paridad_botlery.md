@@ -45,3 +45,13 @@ Inventario de las opciones de edición del editor estilo Galaxy de Botlery frent
 | Velocidad | Sí (LumaLoop) / no está en Botlery |
 
 El editor previo se conserva para el flujo del reloj (`isWatch`), que exporta a archivo y lo entrega a `WatchRepo`.
+
+## Estado tras el port
+
+Todas las opciones de las tablas quedan en LumaLoop (paquete `com.ojitos369.lumaloop.editor`), con estas diferencias:
+
+- Guardar sobre el original con respaldo y revertir al original requieren Android 10 (API 29) y una URI de MediaStore;
+  antes solo se guarda copia. Las copias van al álbum de LumaLoop para que la galería las liste.
+- Reemplazar audio: con Media3 1.5.0 no hay huecos de silencio; si el audio es más corto que el video, se repite.
+- La velocidad del editor viejo no está en el nuevo (Botlery no la tiene); el flujo del reloj conserva el editor viejo.
+- Respaldos y parámetros se guardan en `filesDir/ediciones/ediciones.json` (Botlery usa Room).
