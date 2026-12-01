@@ -227,82 +227,8 @@ fun GalleryScreen(
         }
     }
     val coroutineScope = rememberCoroutineScope()
-
-    // Pending overwrite state for permission requests
-    var pendingOverwrite by remember { mutableStateOf<Pair<Uri, Uri>?>(null) }
-
-    // Intent sender launcher for RecoverableSecurityException
-    val intentSenderLauncher =
-            rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.StartIntentSenderForResult()
-            ) { result ->
-                if (result.resultCode == Activity.RESULT_OK) {
-                    pendingOverwrite?.let { (sourceUri, targetUri) ->
-                        coroutineScope.launch {
-                            try {
-                                // Retry overwrite
-                                withContext(Dispatchers.IO) {
-                                    activity.contentResolver.openInputStream(sourceUri)?.use { input
-                                        ->
-                                        activity.contentResolver.openOutputStream(targetUri, "w")
-                                                ?.use { output -> input.copyTo(output) }
-                                    }
-                                    // Delete temp file
-                                    try {
-                                        File(sourceUri.path!!).delete()
-                                    } catch (e: Exception) {}
-                                }
-
-                                // Force update
-                                try {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                        val values =
-                                                ContentValues().apply {
-                                                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                                                }
-                                        activity.contentResolver.update(
-                                                targetUri,
-                                                values,
-                                                null,
-                                                null
-                                        )
-                                        values.clear()
-                                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                                        activity.contentResolver.update(
-                                                targetUri,
-                                                values,
-                                                null,
-                                                null
-                                        )
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e("GalleryScreen", "Failed to update metadata", e)
-                                }
-
-                                val imageLoader = coil.Coil.imageLoader(activity)
-                                imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key(targetUri.toString()))
-                                imageLoader.diskCache?.remove(targetUri.toString())
-                                if (viewerUri == targetUri) viewerUri = null
-                                delay(500)
-                                viewModel.loadMediaItems()
-                                Log.d(
-                                        "GalleryScreen",
-                                        "Overwrite successful after permission grant"
-                                )
-                            } catch (e: Exception) {
-                                Log.e(
-                                        "GalleryScreen",
-                                        "Failed to overwrite after permission grant",
-                                        e
-                                )
-                            }
-                            pendingOverwrite = null
-                        }
-                    }
-                } else {
-                    pendingOverwrite = null
-                }
-            }
+    // Si el proceso murió a mitad de un reemplazo del editor, se repone lo que había.
+    LaunchedEffect(Unit) { runCatching { com.ojitos369.lumaloop.editor.datos.Ediciones.reanudar(activity) } }
 
     // MediaStore Delete Request Launcher
     val deleteRequestLauncher =
@@ -545,54 +471,40 @@ fun GalleryScreen(
         }
 
         editorTarget?.let { target ->
-            GalaxyMediaEditor(
-                activity = activity, uri = target.uri, isVideo = target.isVideo, isWatch = isWatch,
+            if (!isWatch) {
+                // Editor completo portado de Botlery: guarda él mismo (sobre el original con respaldo, o copia al álbum).
+                val medio = remember(target.uri) {
+                    com.ojitos369.lumaloop.editor.datos.Ediciones.album = albumName
+                    com.ojitos369.lumaloop.editor.datos.Medio.de(activity, target.uri, target.isVideo, target.name, target.width, target.height, target.orientation)
+                }
+                val alCerrar: (Boolean) -> Unit = { guardado ->
+                    editorTarget = null
+                    if (guardado) {
+                        com.ojitos369.lumaloop.editor.olvidarCacheMedio(activity, medio.id, target.uri)
+                        if (viewerUri == target.uri) viewerUri = null
+                        viewModel.loadMediaItems()
+                    }
+                }
+                if (target.isVideo) com.ojitos369.lumaloop.editor.EditorVideo(medio, alCerrar)
+                else com.ojitos369.lumaloop.editor.EditorImagen(medio, alCerrar)
+            } else GalaxyMediaEditor(
+                activity = activity, uri = target.uri, isVideo = target.isVideo, isWatch = true,
                 onDismiss = { editorTarget = null },
                 onExported = { exportedFile, saveAsCopy ->
             editorTarget = null
             watchSyncScope.launch {
                 try {
-                    if (isWatch) {
-                        if (!saveAsCopy && !target.isVideo) {
-                            val saved = WatchRepo.saveWatchCrop(activity, target.uri, Uri.fromFile(exportedFile))
-                            exportedFile.delete()
-                            Toast.makeText(activity, if (saved) "Crop saved for watch" else "Could not save crop", Toast.LENGTH_LONG).show()
-                        } else {
-                            val saved = WatchRepo.addFileToWatchAlbum(activity, exportedFile)
-                            exportedFile.delete()
-                            if (saved != null) {
-                                if (!saveAsCopy) viewModel.removeAfterMove(listOf(target.uri))
-                                Toast.makeText(activity, "Saved. Tap Sync to send", Toast.LENGTH_LONG).show()
-                            } else Toast.makeText(activity, "Could not save edited media", Toast.LENGTH_LONG).show()
-                        }
-                    } else if (saveAsCopy) {
-                        val baseName = target.name.substringBeforeLast('.', target.name)
-                        val saved = MediaStoreHelper.copyToPublicAlbum(activity, Uri.fromFile(exportedFile), baseName + "_edited", albumName)
+                    if (!saveAsCopy && !target.isVideo) {
+                        val saved = WatchRepo.saveWatchCrop(activity, target.uri, Uri.fromFile(exportedFile))
                         exportedFile.delete()
-                        viewModel.loadMediaItems()
-                        Toast.makeText(activity, if (saved != null) "Saved as copy" else "Could not save copy", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, if (saved) "Crop saved for watch" else "Could not save crop", Toast.LENGTH_LONG).show()
                     } else {
-                        try {
-                            withContext(Dispatchers.IO) {
-                                activity.contentResolver.openInputStream(Uri.fromFile(exportedFile))!!.use { input ->
-                                    activity.contentResolver.openOutputStream(target.uri, "w")!!.use { output -> input.copyTo(output) }
-                                }
-                            }
-                            exportedFile.delete()
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                activity.contentResolver.update(target.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }, null, null)
-                                activity.contentResolver.update(target.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                            }
-                            val loader = coil.Coil.imageLoader(activity)
-                            loader.memoryCache?.remove(coil.memory.MemoryCache.Key(target.uri.toString()))
-                            loader.diskCache?.remove(target.uri.toString())
-                            viewModel.loadMediaItems()
-                            if (viewerUri == target.uri) viewerUri = null
-                            Toast.makeText(activity, "Saved", Toast.LENGTH_SHORT).show()
-                        } catch (e: android.app.RecoverableSecurityException) {
-                            pendingOverwrite = Uri.fromFile(exportedFile) to target.uri
-                            intentSenderLauncher.launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build())
-                        }
+                        val saved = WatchRepo.addFileToWatchAlbum(activity, exportedFile)
+                        exportedFile.delete()
+                        if (saved != null) {
+                            if (!saveAsCopy) viewModel.removeAfterMove(listOf(target.uri))
+                            Toast.makeText(activity, "Saved. Tap Sync to send", Toast.LENGTH_LONG).show()
+                        } else Toast.makeText(activity, "Could not save edited media", Toast.LENGTH_LONG).show()
                     }
                 } catch (e: Exception) {
                     Log.e("GalleryScreen", "Failed to save edited media", e)
