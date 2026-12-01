@@ -640,7 +640,7 @@ fun dibujarDecoraciones(
     val usaMosaico = decoraciones.any { it is TrazoDeco && it.herramienta == HerramientaDibujo.MOSAICO }
     var copiaSoft: Bitmap? = null
     val fuenteSoft = if (usaMosaico && fuente != null) {
-        if (fuente.config == Bitmap.Config.HARDWARE) {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && fuente.config == Bitmap.Config.HARDWARE) {
             fuente.copy(Bitmap.Config.ARGB_8888, false).also { copiaSoft = it }
         } else {
             fuente
@@ -694,7 +694,7 @@ fun CapaDecoraciones(
     val grosorActual by rememberUpdatedState(grosor)
 
     val fuenteSoft = remember(fuenteMosaico) {
-        if (fuenteMosaico != null && fuenteMosaico.config == Bitmap.Config.HARDWARE) {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && fuenteMosaico != null && fuenteMosaico.config == Bitmap.Config.HARDWARE) {
             fuenteMosaico.copy(Bitmap.Config.ARGB_8888, false)
         } else {
             fuenteMosaico
