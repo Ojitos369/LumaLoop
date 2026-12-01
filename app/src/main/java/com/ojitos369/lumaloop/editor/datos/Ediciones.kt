@@ -403,8 +403,19 @@ object Ediciones {
     /** Guarda una copia como `<nombre>_editada` en el álbum; devuelve cómo quitarla. */
     private fun aparte(app: Context, nombre: String): (File) -> (() -> Unit)? = { f ->
         val base = nombre.substringBeforeLast('.', nombre)
-        runBlocking { MediaStoreHelper.copyToPublicAlbum(app, Uri.fromFile(f), "${base}_editada", album) }?.let { u ->
-            { runCatching { app.contentResolver.delete(u, null, null) }; Unit }
+        // copyToPublicAlbum deduce el tipo por la extensión: se copia a un temporal con la del original (no `.antes`).
+        val ext = nombre.substringAfterLast('.', "").ifEmpty { "jpg" }
+        val tmp = File(File(app.cacheDir, "ediciones").apply { mkdirs() }, "${base}_editada.$ext")
+        try {
+            f.copyTo(tmp, overwrite = true)
+            runBlocking { MediaStoreHelper.copyToPublicAlbum(app, Uri.fromFile(tmp), "${base}_editada", album) }?.let { u ->
+                { runCatching { app.contentResolver.delete(u, null, null) }; Unit }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "copia _editada fallida: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            tmp.delete()
         }
     }
 

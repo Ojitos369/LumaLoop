@@ -114,6 +114,19 @@ private enum class PestanaVideo(val titulo: String, val icono: ImageVector) {
 @Composable
 fun EditorVideo(medio: Medio, alCerrar: (guardado: Boolean) -> Unit) {
     val contexto = LocalContext.current
+    // Barras del sistema claras sobre fondo negro (como el editor de imagen).
+    val vista = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val control = (contexto as? android.app.Activity)?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, vista) }
+        val previoStatus = control?.isAppearanceLightStatusBars
+        val previoNav = control?.isAppearanceLightNavigationBars
+        control?.isAppearanceLightStatusBars = false
+        control?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (previoStatus != null) control.isAppearanceLightStatusBars = previoStatus
+            if (previoNav != null) control.isAppearanceLightNavigationBars = previoNav
+        }
+    }
     // Edición previa de este editor: se reabre sobre el original guardado con sus parámetros (como la imagen).
     var carga by remember(medio.id) { mutableStateOf<Triple<Uri, VideoGuardado?, Boolean>?>(null) }
     LaunchedEffect(medio.id) {
