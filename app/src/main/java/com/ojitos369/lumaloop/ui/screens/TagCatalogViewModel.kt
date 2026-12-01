@@ -166,19 +166,17 @@ class TagCatalogViewModel(
 
     fun importTags(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val imported = try {
+            val summary = try {
                 val data = com.ojitos369.lumaloop.utilities.TagBackupHelper.importTags(context, uri)
-                if (data == null) false else {
-                    preferencesManager.importTagData(context, data)
-                    true
-                }
+                if (data == null) null else preferencesManager.importTagData(context, data)
             } catch (e: Exception) {
                 Log.e("TagCatalogVM", "Tag import failed", e)
-                false
+                null
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, if (imported) "Importado" else "Archivo inválido", Toast.LENGTH_SHORT).show()
-                if (imported) loadTags()
+                val message = if (summary == null) "Archivo inválido" else "Importado: ${summary.applied} · ${summary.ambiguous} ambiguos omitidos · ${summary.notFound} no encontrados"
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                if (summary != null) loadTags()
             }
         }
     }

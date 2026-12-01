@@ -677,12 +677,24 @@ public class SharedPreferencesManager {
         data.autoTagEnabled = isAutoTagEnabled();
 
         data.mappings = new java.util.HashMap<>();
+        data.entries = new ArrayList<>();
         List<Uri> allUris = getImageUrisBase();
+        java.util.Map<String, Integer> nameCounts = new java.util.HashMap<>();
+        for (Uri uri : allUris) {
+            String name = getDisplayName(context, uri);
+            if (name != null) nameCounts.put(name, nameCounts.containsKey(name) ? nameCounts.get(name) + 1 : 1);
+        }
         for (Uri uri : allUris) {
             List<String> tags = getTags(uri);
             if (!tags.isEmpty()) {
                 String name = getDisplayName(context, uri);
-                if (name != null) {
+                TagExportData.Entry entry = new TagExportData.Entry();
+                entry.uri = uri.toString();
+                entry.name = name;
+                entry.size = getContentSize(context, uri);
+                entry.tags = tags;
+                data.entries.add(entry);
+                if (name != null && nameCounts.get(name) == 1) {
                     data.mappings.put(name, tags);
                 }
             }
@@ -690,8 +702,8 @@ public class SharedPreferencesManager {
         return data;
     }
 
-    public void importTagData(android.content.Context context, TagExportData data) {
-        if (data == null) return;
+    public TagImportSummary importTagData(android.content.Context context, TagExportData data) {
+        if (data == null) return new TagImportSummary(0, 0, 0);
 
         // Import Catalog
         if (data.catalog != null) {
@@ -700,66 +712,33 @@ public class SharedPreferencesManager {
             }
         }
 
-        // Build map Name -> List<Uri> for current files
-        java.util.Map<String, List<Uri>> nameMap = new java.util.HashMap<>();
-        for (Uri uri : getImageUrisBase()) {
+        List<Uri> currentUris = getImageUrisBase();
+        List<TagBackupMatcher.Candidate> candidates = new ArrayList<>();
+        java.util.Map<String, Uri> uriMap = new java.util.HashMap<>();
+        for (Uri uri : currentUris) {
             String name = getDisplayName(context, uri);
-            if (name != null) {
-                if (!nameMap.containsKey(name)) {
-                    nameMap.put(name, new ArrayList<>());
-                }
-                nameMap.get(name).add(uri);
-            }
+            candidates.add(new TagBackupMatcher.Candidate(uri.toString(), name, getContentSize(context, uri)));
+            uriMap.put(uri.toString(), uri);
         }
-
-        // Import Mappings
-        if (data.mappings != null) {
+        int applied = 0, ambiguous = 0, notFound = 0;
+        if (data.entries != null && !data.entries.isEmpty()) {
+            for (TagExportData.Entry entry : data.entries) {
+                if (entry == null) { notFound++; continue; }
+                TagBackupMatcher.Match match = TagBackupMatcher.match(entry.uri, entry.name, entry.size, candidates);
+                if (match.ambiguous) { ambiguous++; continue; }
+                Uri target = match.uri == null ? null : uriMap.get(match.uri);
+                if (target == null) { notFound++; continue; }
+                if (entry.tags != null) for (String tag : entry.tags) if (tag != null) addTag(target, tag);
+                applied++;
+            }
+        } else if (data.mappings != null) {
             for (java.util.Map.Entry<String, List<String>> entry : data.mappings.entrySet()) {
-                String key = entry.getKey();
-                List<Uri> targets = nameMap.get(key);
-
-                if (targets == null) {
-                    // Try exact URI match
-                    for (Uri currentUri : getImageUrisBase()) {
-                        if (currentUri.toString().equals(key)) {
-                            targets = java.util.Collections.singletonList(currentUri);
-                            break;
-                        }
-                    }
-                }
-
-                if (targets == null && key.contains("://")) {
-                    // Try to extract filename from URI (fallback for old backups)
-                    String nameFromUri = null;
-                    try {
-                        android.net.Uri oldUri = android.net.Uri.parse(key);
-                        nameFromUri = oldUri.getLastPathSegment();
-
-                        // Try to decode if it contains encoded parts (common in content URIs)
-                        if (key.contains("%")) {
-                            String decoded = android.net.Uri.decode(key);
-                            int lastSlash = decoded.lastIndexOf('/');
-                            if (lastSlash != -1) {
-                                nameFromUri = decoded.substring(lastSlash + 1);
-                            }
-                        }
-                    } catch (Exception e) { /* Ignore */ }
-
-                    if (nameFromUri != null) {
-                        targets = nameMap.get(nameFromUri);
-                    }
-                }
-
-                if (targets != null) {
-                    Object rawTags = entry.getValue();
-                    if (rawTags instanceof List<?>) {
-                        for (Uri uri : targets) {
-                            for (Object rawTag : (List<?>) rawTags) {
-                                if (rawTag instanceof String) addTag(uri, (String) rawTag);
-                            }
-                        }
-                    }
-                }
+                TagBackupMatcher.Match match = TagBackupMatcher.match(null, entry.getKey(), null, candidates);
+                if (match.ambiguous) { ambiguous++; continue; }
+                Uri target = match.uri == null ? null : uriMap.get(match.uri);
+                if (target == null) { notFound++; continue; }
+                if (entry.getValue() != null) for (String tag : entry.getValue()) if (tag != null) addTag(target, tag);
+                applied++;
             }
         }
 
@@ -769,6 +748,19 @@ public class SharedPreferencesManager {
         if (data.ignoredFilterTags != null) setIgnoredFilterTags(data.ignoredFilterTags);
         if (data.tagFilterMode != null) setTagFilterMode(TagFilterMode.fromValue(data.tagFilterMode));
         if (data.autoTagEnabled != null) setAutoTagEnabled(data.autoTagEnabled);
+        return new TagImportSummary(applied, ambiguous, notFound);
+    }
+
+    private Long getContentSize(android.content.Context context, Uri uri) {
+        if (!"content".equals(uri.getScheme())) return null;
+        try (android.database.Cursor cursor = context.getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                if (index >= 0 && !cursor.isNull(index)) return cursor.getLong(index);
+            }
+        } catch (Exception ignored) { }
+        return null;
     }
 
     private String getDisplayName(android.content.Context context, Uri uri) {
