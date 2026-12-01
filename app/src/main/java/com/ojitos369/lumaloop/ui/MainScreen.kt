@@ -117,6 +117,8 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
             beyondBoundsPageCount = 1,
             pageSpacing = BotleryMetrics.PageSpacing,
             userScrollEnabled = !pagerLocked,
+            // Clave estable por pantalla: al aparecer/desaparecer Watch no se pierde el estado (scroll)
+            key = { index -> items[index].route },
             modifier = Modifier.fillMaxSize()
         ) { page ->
             when (items[page]) {
@@ -128,7 +130,11 @@ fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
                         expandedBarPages = if (expanded) expandedBarPages + page else expandedBarPages - page
                     }
                 )
-                NavigationDestination.Tags -> TagCatalogScreen()
+                NavigationDestination.Tags -> TagCatalogScreen(
+                    onSearchBarExpandedChange = { expanded ->
+                        expandedBarPages = if (expanded) expandedBarPages + page else expandedBarPages - page
+                    }
+                )
                 NavigationDestination.Preview -> PreviewScreen()
                 NavigationDestination.Watch -> GalleryScreen(
                     activity = activity,

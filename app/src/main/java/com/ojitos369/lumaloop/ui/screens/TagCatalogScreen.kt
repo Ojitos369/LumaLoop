@@ -32,7 +32,8 @@ import com.ojitos369.lumaloop.ui.components.LoadingOverlay
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagCatalogScreen(
-    preferencesManager: SharedPreferencesManager = SharedPreferencesManager.fromContext(LocalContext.current)
+    preferencesManager: SharedPreferencesManager = SharedPreferencesManager.fromContext(LocalContext.current),
+    onSearchBarExpandedChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val viewModel: TagCatalogViewModel = viewModel(
@@ -74,6 +75,9 @@ fun TagCatalogScreen(
     
     var filterQuery by remember { mutableStateOf("") }
     var barExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(barExpanded) { onSearchBarExpandedChange(barExpanded) }
+    androidx.activity.compose.BackHandler(enabled = barExpanded) { barExpanded = false; filterQuery = "" }
+    DisposableEffect(Unit) { onDispose { onSearchBarExpandedChange(false) } }
     val visibleTags = remember(uiState.tags, filterQuery) {
         if (filterQuery.isBlank()) uiState.tags
         else uiState.tags.filter { it.name.contains(filterQuery.trim(), ignoreCase = true) }
@@ -112,10 +116,31 @@ fun TagCatalogScreen(
         }
 
         // Floating collapsible bar (botlery style)
+        // Con la barra expandida, los indicadores de página van justo encima del input
+        val pages = com.ojitos369.lumaloop.ui.components.LocalPageIndicator.current
+        androidx.compose.animation.AnimatedVisibility(
+            visible = barExpanded && pages != null && pages.count > 1,
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = 16.dp + 56.dp + 8.dp)
+        ) {
+            if (pages != null) {
+                com.ojitos369.lumaloop.ui.components.PageIndicatorDots(
+                    count = pages.count,
+                    current = pages.current,
+                    onMedia = true
+                )
+            }
+        }
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
                 .fillMaxWidth()
                 .height(56.dp),

@@ -491,7 +491,8 @@ fun GalleryScreen(
                             com.ojitos369.lumaloop.ui.components.PageIndicatorDots(
                                     count = pages.count,
                                     current = pages.current,
-                                    modifier = Modifier.padding(bottom = 8.dp)
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                    onMedia = true
                             )
                         }
                     }
