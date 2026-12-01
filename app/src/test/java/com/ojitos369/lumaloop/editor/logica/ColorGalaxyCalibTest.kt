@@ -317,9 +317,14 @@ class ColorGalaxyCalibTest {
             -0x1000000 or ((i * 31 and 255) shl 16) or ((i * 17 and 255) shl 8) or (i * 7 and 255)
         }
         val tono = TonoGalaxy().con(AjusteTono.BALANCE_LUZ, 25).con(AjusteTono.SATURACION, 30)
-        val t0 = System.nanoTime()
-        ColorGalaxy.procesarPixeles(p, 1080, 1440, FiltroGalaxy.PELICULA_RETRO, 0.85f, tono)
-        val ms = (System.nanoTime() - t0) / 1_000_000
+        // Pasada de calentamiento (JIT y carga de LUT) y mejor de tres: un equipo cargado no debe dar falso fallo.
+        ColorGalaxy.procesarPixeles(p.copyOf(), 1080, 1440, FiltroGalaxy.PELICULA_RETRO, 0.85f, tono)
+        val ms = (1..3).minOf {
+            val q = p.copyOf()
+            val t0 = System.nanoTime()
+            ColorGalaxy.procesarPixeles(q, 1080, 1440, FiltroGalaxy.PELICULA_RETRO, 0.85f, tono)
+            (System.nanoTime() - t0) / 1_000_000
+        }
         println("RENDIMIENTO_1080x1440_GRANO_Y_TONO: $ms ms")
         assertTrue("tiempo=$ms ms >= 300 ms", ms < 300)
     }
