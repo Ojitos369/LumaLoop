@@ -1,5 +1,6 @@
 package com.ojitos369.lumaloop.ui
 
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -21,10 +22,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.preference.PreferenceManager
 import com.ojitos369.lumaloop.ui.theme.BotleryMetrics
 import com.ojitos369.lumaloop.ui.components.LocalPageIndicator
 import com.ojitos369.lumaloop.ui.components.PageIndicatorDots
@@ -49,14 +53,41 @@ import kotlinx.coroutines.launch
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun MainScreen(sharedUris: List<Uri>? = null, activity: ComponentActivity) {
-    val items = listOfNotNull(
-        NavigationDestination.Gallery,
-        NavigationDestination.Preview,
-        NavigationDestination.Tags,
-        NavigationDestination.Watch.takeIf { WatchRepo.isEnabled(activity) },
-        NavigationDestination.Settings
-    )
+    // Observable: activar/desactivar "Watch" en Ajustes agrega o quita la página al momento
+    var watchEnabled by remember { mutableStateOf(WatchRepo.isEnabled(activity)) }
+    val items = remember(watchEnabled) {
+        listOfNotNull(
+            NavigationDestination.Gallery,
+            NavigationDestination.Preview,
+            NavigationDestination.Tags,
+            NavigationDestination.Watch.takeIf { watchEnabled },
+            NavigationDestination.Settings
+        )
+    }
     val pagerState = rememberPagerState(initialPage = 0) { items.size }
+    // Página en la que estaba el usuario cuando cambió la lista, para no saltar a otra
+    var keepDestination by remember { mutableStateOf<NavigationDestination?>(null) }
+    val currentItems by rememberUpdatedState(items)
+    DisposableEffect(activity) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "watch_enabled") {
+                val enabled = WatchRepo.isEnabled(activity)
+                if (enabled != watchEnabled) {
+                    keepDestination = currentItems.getOrNull(pagerState.currentPage)
+                    watchEnabled = enabled
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LaunchedEffect(items) {
+        val target = keepDestination ?: return@LaunchedEffect
+        keepDestination = null
+        val index = items.indexOf(target)
+        if (index >= 0 && index != pagerState.currentPage) pagerState.scrollToPage(index)
+    }
     var pagerLocked by remember { mutableStateOf(false) }
     var showPageIndicator by remember { mutableStateOf(false) }
     // Páginas cuya barra "Buscar o filtrar" está expandida: ahí los puntos van abajo
