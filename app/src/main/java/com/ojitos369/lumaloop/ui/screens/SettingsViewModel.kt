@@ -58,13 +58,14 @@ class SettingsViewModel(private val preferencesManager: SharedPreferencesManager
                 }
 
         // Read display mode from preferences (uses too_wide_images_rule key)
-        val displayModeValue = prefs.getString("too_wide_images_rule", "scale_down") ?: "scale_down"
+        val displayModeValue = prefs.getString("too_wide_images_rule", "scale_up") ?: "scale_up"
         val displayModeDisplay =
                 when (displayModeValue) {
-                    "scroll_forward" -> "Scroll Forward"
-                    "scroll_backward" -> "Scroll Backward"
-                    "scale_up" -> "Fill"
-                    else -> "Fit"
+                    "scale_down" -> "Fit"
+                    "scale_up", "scroll_forward", "scroll_backward" -> "Fill"
+                    "stretch" -> "Stretch"
+                    "center" -> "Center"
+                    else -> "Fill"
                 }
 
         _uiState.value =
@@ -75,7 +76,7 @@ class SettingsViewModel(private val preferencesManager: SharedPreferencesManager
                         playbackOrder = playbackOrderDisplay,
                         displayMode = displayModeDisplay,
                         swipeToChange = preferencesManager.swipeToChange,
-                        galleryColumns = prefs.getInt("gallery_columns", 3),
+                        galleryColumns = prefs.getInt("gallery_columns", 3).coerceIn(2, 6),
                         thumbnailRatio = prefs.getString("thumbnail_ratio", "3:4") ?: "3:4",
                         tagFilterMode = preferencesManager.getTagFilterMode(),
                         hiddenTags = preferencesManager.getHiddenTags(),
@@ -115,10 +116,11 @@ class SettingsViewModel(private val preferencesManager: SharedPreferencesManager
         _uiState.value = _uiState.value.copy(displayMode = mode)
         val value =
                 when (mode) {
-                    "Scroll Forward" -> "scroll_forward"
-                    "Scroll Backward" -> "scroll_backward"
+                    "Fit" -> "scale_down"
                     "Fill" -> "scale_up"
-                    else -> "scale_down" // Fit
+                    "Stretch" -> "stretch"
+                    "Center" -> "center"
+                    else -> "scale_up"
                 }
         preferencesManager.preferences.edit().putString("too_wide_images_rule", value).apply()
     }
@@ -129,8 +131,9 @@ class SettingsViewModel(private val preferencesManager: SharedPreferencesManager
     }
 
     fun setGalleryColumns(columns: Int) {
-        _uiState.value = _uiState.value.copy(galleryColumns = columns)
-        preferencesManager.preferences.edit().putInt("gallery_columns", columns).apply()
+        val clamped = columns.coerceIn(2, 6)
+        _uiState.value = _uiState.value.copy(galleryColumns = clamped)
+        preferencesManager.preferences.edit().putInt("gallery_columns", clamped).apply()
     }
 
     fun setThumbnailRatio(ratio: String) {

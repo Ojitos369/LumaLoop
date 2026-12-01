@@ -3,6 +3,7 @@ package com.ojitos369.lumaloop.ui.screens
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -50,18 +51,16 @@ class TagCatalogViewModel(
     fun loadTags() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
-            
-            val masterTags = preferencesManager.masterTagList
-            val allUris = preferencesManager.imageUrisBase
-            
-            val tagCounts = masterTags.associateWith { tag ->
-                allUris.count { uri -> preferencesManager.getTags(uri).contains(tag) }
+            val tagInfos = withContext(Dispatchers.IO) {
+                val masterTags = preferencesManager.masterTagList
+                val allUris = preferencesManager.imageUrisBase
+                val tagCounts = masterTags.associateWith { tag ->
+                    allUris.count { uri -> preferencesManager.getTags(uri).contains(tag) }
+                }
+                tagCounts.map { (name, count) ->
+                    TagInfo(name, count, isSystemTag = name == "Images" || name == "Videos")
+                }
             }
-            
-            val tagInfos = tagCounts.map { (name, count) ->
-                TagInfo(name, count, isSystemTag = name == "Images" || name == "Videos")
-            }
-            
             _uiState.value = _uiState.value.copy(
                 tags = sortTags(tagInfos, _uiState.value.sortOption),
                 isLoading = false
@@ -152,19 +151,34 @@ class TagCatalogViewModel(
 
     fun exportTags(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val data = preferencesManager.exportTagData(context)
-            com.ojitos369.lumaloop.utilities.TagBackupHelper.exportTags(context, uri, data)
+            val exported = try {
+                val data = preferencesManager.exportTagData(context)
+                com.ojitos369.lumaloop.utilities.TagBackupHelper.exportTags(context, uri, data)
+            } catch (e: Exception) {
+                Log.e("TagCatalogVM", "Tag export failed", e)
+                false
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, if (exported) "Exportado" else "No se pudo exportar", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     fun importTags(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val data = com.ojitos369.lumaloop.utilities.TagBackupHelper.importTags(context, uri)
-            if (data != null) {
-                withContext(Dispatchers.Main) {
+            val imported = try {
+                val data = com.ojitos369.lumaloop.utilities.TagBackupHelper.importTags(context, uri)
+                if (data == null) false else {
                     preferencesManager.importTagData(context, data)
-                    loadTags()
+                    true
                 }
+            } catch (e: Exception) {
+                Log.e("TagCatalogVM", "Tag import failed", e)
+                false
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, if (imported) "Importado" else "Archivo inválido", Toast.LENGTH_SHORT).show()
+                if (imported) loadTags()
             }
         }
     }

@@ -298,9 +298,6 @@ object WatchRepo {
     /** Pushes the watch settings to the watch. */
     suspend fun pushConfig(context: Context): PushResult = withContext(Dispatchers.IO) {
         try {
-            val nodes = Wearable.getNodeClient(context).connectedNodes.await()
-            if (nodes.isEmpty()) return@withContext PushResult.NoWatchConnected
-
             val request = PutDataMapRequest.create(PATH_CONFIG)
             request.dataMap.putInt("interval", interval(context))
             request.dataMap.putBoolean("shuffle", shuffle(context))

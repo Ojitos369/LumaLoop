@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.preference.PreferenceManager
 import com.ojitos369.lumaloop.preferences.SharedPreferencesManager
+import com.ojitos369.lumaloop.BuildConfig
 import com.ojitos369.lumaloop.ui.components.DisplayModeBottomSheet
 import com.ojitos369.lumaloop.ui.components.IntervalBottomSheet
 import com.ojitos369.lumaloop.ui.components.PlaybackOrderBottomSheet
@@ -75,6 +76,9 @@ fun SettingsScreen(
 ) {
 
     val uiState by viewModel.uiState.collectAsState()
+    var transitionDuration by remember(uiState.transitionDuration) {
+        mutableFloatStateOf(uiState.transitionDuration.toFloat())
+    }
 
     // Re-read prefs each time this screen is shown (gallery may have
     // changed columns/ratio via pinch-zoom since the ViewModel was created)
@@ -135,7 +139,7 @@ fun SettingsScreen(
             ListItem(
                     colors = transparentListItemColors(),
                     headlineContent = { Text("Cross-fade Transition Speed") },
-                    supportingContent = { Text("${uiState.transitionDuration} ms") },
+                    supportingContent = { Text("${transitionDuration.toInt()} ms") },
                     leadingContent = {
                         Icon(
                                 Icons.Default.Movie,
@@ -145,10 +149,11 @@ fun SettingsScreen(
                     }
             )
             Slider(
-                    value = uiState.transitionDuration.toFloat(),
-                    onValueChange = { viewModel.setTransitionDuration(it.toInt()) },
+                    value = transitionDuration,
+                    onValueChange = { transitionDuration = it },
                     valueRange = 0f..3000f,
                     steps = 5,
+                    onValueChangeFinished = { viewModel.setTransitionDuration(transitionDuration.toInt()) },
                     modifier = Modifier.padding(horizontal = 24.dp)
             )
 
@@ -249,9 +254,9 @@ fun SettingsScreen(
             )
             Slider(
                     value = uiState.galleryColumns.toFloat(),
-                    onValueChange = { viewModel.setGalleryColumns(it.toInt().coerceIn(1, 6)) },
-                    valueRange = 1f..6f,
-                    steps = 4,
+                    onValueChange = { viewModel.setGalleryColumns(it.toInt().coerceIn(2, 6)) },
+                    valueRange = 2f..6f,
+                    steps = 3,
                     modifier = Modifier.padding(horizontal = 24.dp)
             )
 
@@ -435,7 +440,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
-                    text = "Version 1.4.0",
+                    text = "Version ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
             )

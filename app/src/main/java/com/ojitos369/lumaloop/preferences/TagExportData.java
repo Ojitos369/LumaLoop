@@ -11,5 +11,5 @@ public class TagExportData {
     public Set<String> hiddenTags;
     public Set<String> ignoredFilterTags;
     public String tagFilterMode;
-    public boolean autoTagEnabled;
+    public Boolean autoTagEnabled;
 }
