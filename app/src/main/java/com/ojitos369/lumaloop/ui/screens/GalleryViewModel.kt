@@ -653,8 +653,12 @@ class GalleryViewModel(
             withContext(Dispatchers.IO) {
                 uris.forEach { uri ->
                     try {
-                        context.contentResolver.delete(uri, null, null)
-                        preferencesManager.removeUri(uri)
+                        // 0 filas = no se borró el original: conservar la referencia y pedir permiso
+                        if (context.contentResolver.delete(uri, null, null) > 0) {
+                            preferencesManager.removeUri(uri)
+                        } else {
+                            failed.add(uri)
+                        }
                     } catch (e: Exception) {
                         Log.w("GalleryViewModel", "Direct delete failed for $uri", e)
                         failed.add(uri)

@@ -159,7 +159,7 @@ class TagCatalogViewModel(
                 false
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, if (exported) "Exportado" else "Archivo inválido", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (exported) "Exportado" else "No se pudo exportar", Toast.LENGTH_SHORT).show()
             }
         }
     }
