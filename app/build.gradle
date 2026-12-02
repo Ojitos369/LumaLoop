@@ -56,6 +56,12 @@ android {
         }
         debug {
         }
+        // Instancia de desarrollo junto a la personal: paquete com.ojitos369.lumaloop.dev y nombre «LumaLoopDev» (src/dev/res).
+        dev {
+            initWith debug
+            applicationIdSuffix '.dev'
+            matchingFallbacks = ['debug']
+        }
     }
     productFlavors {
     }
