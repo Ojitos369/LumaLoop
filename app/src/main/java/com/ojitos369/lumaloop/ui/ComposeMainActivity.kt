@@ -19,7 +19,7 @@ class ComposeMainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Revisa en segundo plano si hay una versión nueva publicada en botlery y se actualiza sola
-        if (savedInstanceState == null && BuildConfig.BUILD_TYPE != "play") {
+        if (savedInstanceState == null && BuildConfig.BUILD_TYPE == "release") {
             Actualizador.revisar(this, "https://botlery.ojitos3695.com")
         }
 
