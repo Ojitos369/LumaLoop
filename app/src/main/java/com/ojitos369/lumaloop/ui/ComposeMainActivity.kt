@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
+import com.ojitos369.lumaloop.BuildConfig
 import com.ojitos369.lumaloop.actualizar.Actualizador
 import com.ojitos369.lumaloop.ui.theme.SlideshowWallpaperTheme
 import com.ojitos369.lumaloop.ui.utils.WatchRepo
@@ -18,7 +19,7 @@ class ComposeMainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Revisa en segundo plano si hay una versión nueva publicada en botlery y se actualiza sola
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && BuildConfig.BUILD_TYPE != "play") {
             Actualizador.revisar(this, "https://botlery.ojitos3695.com")
         }
 
