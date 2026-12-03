@@ -31,6 +31,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <!-- Autoactualización desde botlery (actualizar/Actualizador.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     
     <application
         android:allowBackup="true"
@@ -138,6 +140,11 @@
                     android:scheme="wear" />
             </intent-filter>
         </service>
+
+        <!-- Resultado de la instalación de la actualización (actualizar/Actualizador.kt) -->
+        <receiver
+            android:name=".actualizar.Actualizador$Receptor"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
