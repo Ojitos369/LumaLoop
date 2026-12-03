@@ -174,7 +174,8 @@ object Actualizador {
     /** Resultado de la sesión: si el sistema pide confirmar, se abre su pantalla. */
     class Receptor : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
-            when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            val estado = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            when (estado) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     @Suppress("DEPRECATION") val confirmar = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                     ctx.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -182,7 +183,8 @@ object Actualizador {
                 PackageInstaller.STATUS_SUCCESS -> File(ctx.cacheDir, "actualizacion.apk").delete()
                 else -> {
                     File(ctx.cacheDir, "actualizacion.apk").delete()
-                    registrarFallo(ctx, intent.getLongExtra(EXTRA_VERSION_CODE, -1L))
+                    // Cancelar la confirmación no marca la versión: se vuelve a ofrecer en el siguiente arranque.
+                    if (estado != PackageInstaller.STATUS_FAILURE_ABORTED) registrarFallo(ctx, intent.getLongExtra(EXTRA_VERSION_CODE, -1L))
                     Log.w(TAG, "instalación falló: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 }
             }
