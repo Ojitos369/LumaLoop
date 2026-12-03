@@ -62,6 +62,11 @@ android {
             applicationIdSuffix '.dev'
             matchingFallbacks = ['debug']
         }
+        // Google Play: ./gradlew :app:bundlePlay
+        play {
+            initWith release
+            matchingFallbacks = ['release']
+        }
     }
     productFlavors {
     }
