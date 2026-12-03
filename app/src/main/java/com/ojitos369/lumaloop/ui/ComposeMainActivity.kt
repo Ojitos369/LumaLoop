@@ -14,6 +14,9 @@ import com.ojitos369.lumaloop.ui.utils.WatchRepo
 import kotlinx.coroutines.launch
 
 class ComposeMainActivity : ComponentActivity() {
+    // Solo la variante de Google Play avisa de actualizaciones por Play; la personal (release) usa el Actualizador propio.
+    private val actualizacionPlay = if (BuildConfig.BUILD_TYPE == "play") com.ojitos369.lumaloop.actualizar.ActualizacionPlay(this) else null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -22,6 +25,7 @@ class ComposeMainActivity : ComponentActivity() {
         if (savedInstanceState == null && BuildConfig.BUILD_TYPE == "release") {
             Actualizador.revisar(this, "https://botlery.ojitos3695.com")
         }
+        if (savedInstanceState == null) actualizacionPlay?.revisar()
 
         // Reconcile the LumaLoopWatch album (picks up files added externally)
         // and push manifest + config to the watch on startup
@@ -45,5 +49,10 @@ class ComposeMainActivity : ComponentActivity() {
                 MainScreen(sharedUris = sharedUris, activity = this)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        actualizacionPlay?.retomar()
     }
 }
